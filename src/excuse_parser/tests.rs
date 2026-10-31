@@ -31,14 +31,6 @@ fn assert_invalid_range(raw: &str) {
     );
 }
 
-fn assert_invalid(raw: &str) {
-    let result = parse_raw_block_ref(raw);
-    assert!(
-        result.is_err(),
-        "expected {raw:?} to be invalid, got {result:?}"
-    );
-}
-
 fn block(path: &str, start: u32, end: u32) -> (String, u32, u32) {
     (path.to_string(), start, end)
 }
@@ -188,6 +180,16 @@ mod raw_block_ref_unquoted_path {
     }
 
     #[test]
+    fn empty_segments_are_kept() {
+        assert_eq!(parse("a::b.ex:3"), block("a::b.ex", 3, 3));
+        assert_eq!(parse("a:::b.ex:3"), block("a:::b.ex", 3, 3));
+        assert_eq!(parse("a.ex:::3"), block("a.ex::", 3, 3));
+        assert_eq!(parse(":a.ex:3"), block(":a.ex", 3, 3));
+        assert_eq!(parse("::a.ex:3-4"), block("::a.ex", 3, 4));
+        assert_eq!(parse("::3"), block(":", 3, 3));
+    }
+
+    #[test]
     fn colon_after_the_lines_is_invalid() {
         assert_invalid_line_no("a.ex:3:");
     }
@@ -290,6 +292,14 @@ mod raw_block_ref_quoted_path {
     }
 
     #[test]
+    fn quoted_windows_path() {
+        assert_eq!(
+            parse(r#""C:\\my dir\\a.ex":3-4"#),
+            block(r"C:\my dir\a.ex", 3, 4)
+        );
+    }
+
+    #[test]
     fn escaped_backslash() {
         assert_eq!(parse(r#""C:\\lib\\a.ex":3"#), block(r"C:\lib\a.ex", 3, 3));
     }
@@ -365,6 +375,14 @@ mod raw_block_ref_quoted_path {
     fn missing_colon_after_quoted_path_is_invalid() {
         assert_invalid_block_ref(r#""a.ex""#);
         assert_invalid_block_ref(r#""a.ex"3"#);
+        assert_invalid_block_ref(r#""a:b""#);
+    }
+
+    #[test]
+    fn whole_range_inside_the_quotes_is_invalid() {
+        assert_invalid_block_ref(r#""a.ex:3""#);
+        assert_invalid_block_ref(r#""a.ex:3-4""#);
+        assert_invalid_block_ref(r#""C:\\lib\\a.ex:3""#);
     }
 
     #[test]
@@ -373,6 +391,8 @@ mod raw_block_ref_quoted_path {
         assert_invalid_block_ref(r#""a.ex" :3"#);
         assert_invalid_block_ref(r#""a"":3"#);
         assert_invalid_block_ref(r#""a""b":3"#);
+        assert_invalid_block_ref(r#""a:b"x:3"#);
+        assert_invalid_block_ref(r#""a"b:c":3"#);
     }
 
     #[test]
@@ -384,9 +404,15 @@ mod raw_block_ref_quoted_path {
     }
 
     #[test]
-    fn broken_path_and_lines_are_invalid() {
-        assert_invalid(r#""a.ex:3""#);
-        assert_invalid(r#""a.ex":3:4"#);
+    fn quoted_path_must_be_the_only_segment() {
+        assert_invalid_block_ref(r#""foo":"bar":123"#);
+        assert_invalid_block_ref(r#""a.ex":3:4"#);
+        assert_invalid_block_ref(r#""a:b.ex":3:4"#);
+        assert_invalid_block_ref(r#""a":b:3"#);
+        assert_invalid_block_ref(r#"a:"b":3"#);
+        assert_invalid_block_ref(r#"a:"b.ex:3"#);
+        assert_invalid_block_ref(r#""a"::3"#);
+        assert_invalid_block_ref(r#"::"a":3"#);
     }
 
     #[test]

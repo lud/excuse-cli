@@ -5,6 +5,7 @@ edition = "2024"
 
 [dependencies]
 thiserror = "2.0.21"
+winnow = "1.0.4"
 
 [[bin]]
 name = "excuse"
