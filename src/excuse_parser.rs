@@ -14,7 +14,7 @@ pub enum ParseError {
     InvalidLineNo(String),
 }
 
-fn parse_raw_block_ref(raw: &str) -> Result<(String, u32, u32), ParseError> {
+pub(crate) fn parse_raw_block_ref(raw: &str) -> Result<(String, u32, u32), ParseError> {
     let (path, raw_lines) =
         split_block_ref(raw).ok_or_else(|| ParseError::InvalidBlockRef(raw.to_string()))?;
 

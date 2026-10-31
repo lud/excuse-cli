@@ -423,6 +423,18 @@ mod raw_block_ref_quoted_path {
     }
 
     #[test]
+    fn escapes_from_json_and_toml_1_1_are_invalid() {
+        assert_invalid_block_ref(r#""a\/b.ex":3"#);
+        assert_invalid_block_ref(r#""a\x41.ex":3"#);
+    }
+
+    #[test]
+    fn escaped_control_characters_are_accepted() {
+        assert_eq!(parse(r#""a\u001fb.ex":3"#), block("a\u{1f}b.ex", 3, 3));
+        assert_eq!(parse(r#""a\u007fb.ex":3"#), block("a\u{7f}b.ex", 3, 3));
+    }
+
+    #[test]
     fn escape_character_escape_is_invalid() {
         assert_invalid_block_ref(r#""a\eb.ex":3"#);
     }
