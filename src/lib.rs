@@ -1,4 +1,5 @@
 pub mod excuse_formatter;
+pub mod excuse_hasher;
 pub mod excuse_parser;
 
 // TODO: remove once the core calls the parser and the formatter.

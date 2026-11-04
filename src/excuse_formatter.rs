@@ -1,6 +1,5 @@
 static COLON: &'static str = ":";
 static DASH: &'static str = "-";
-static BACKSLASH: &'static str = "\\";
 
 pub(crate) fn format_path(path: &str, range: (u32, u32)) -> String {
     println!("path: {:?}", path);
