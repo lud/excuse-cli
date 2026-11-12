@@ -5,10 +5,69 @@ use crate::excuse_parser::{ParseError, parse_raw_block_ref};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Entry {
-    pub(crate) path: String,
-    pub(crate) range: (u32, u32),
-    pub(crate) hash: String,
-    pub(crate) reason: String,
+    path: String,
+    range: (u32, u32),
+    hash: String,
+    reason: String,
+}
+
+impl Entry {
+    pub(crate) fn new(
+        path: &str,
+        range: (u32, u32),
+        hash: &str,
+        reason: &str,
+    ) -> Result<Entry, EntryError> {
+        if path.is_empty() {
+            return Err(EntryError::InvalidRange(ParseError::InvalidBlockRef(
+                path.to_string(),
+            )));
+        }
+
+        let (start, end) = range;
+        if start == 0 || end == 0 {
+            return Err(EntryError::InvalidRange(ParseError::InvalidLineNo(
+                format_path(path, range),
+            )));
+        }
+        if start > end {
+            return Err(EntryError::InvalidRange(ParseError::InvalidRange(
+                format_path(path, range),
+            )));
+        }
+
+        if !is_valid_hash(hash) {
+            return Err(EntryError::InvalidHash(hash.to_string()));
+        }
+
+        let reason = reason.trim();
+        if reason.is_empty() {
+            return Err(EntryError::MissingReason);
+        }
+
+        Ok(Entry {
+            path: path.to_string(),
+            range,
+            hash: hash.to_string(),
+            reason: reason.replace("\r\n", " ").replace(['\r', '\n'], " "),
+        })
+    }
+
+    pub(crate) fn path(&self) -> &str {
+        &self.path
+    }
+
+    pub(crate) fn range(&self) -> (u32, u32) {
+        self.range
+    }
+
+    pub(crate) fn hash(&self) -> &str {
+        &self.hash
+    }
+
+    pub(crate) fn reason(&self) -> &str {
+        &self.reason
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -61,22 +120,9 @@ fn parse_entry(line: &str) -> Result<Entry, EntryError> {
         return Err(EntryError::MissingHash);
     }
 
-    let (hash, rest) = split_field(rest);
-    if !is_valid_hash(hash) {
-        return Err(EntryError::InvalidHash(hash.to_string()));
-    }
+    let (hash, reason) = split_field(rest);
 
-    let reason = rest.trim();
-    if reason.is_empty() {
-        return Err(EntryError::MissingReason);
-    }
-
-    Ok(Entry {
-        path,
-        range: (start, end),
-        hash: hash.to_string(),
-        reason: reason.to_string(),
-    })
+    Entry::new(&path, (start, end), hash, reason)
 }
 
 fn is_separator(c: char) -> bool {
@@ -127,9 +173,9 @@ fn is_valid_hash(hash: &str) -> bool {
 pub(crate) fn format_entry(entry: &Entry) -> String {
     format!(
         "{} {} {}",
-        format_path(&entry.path, entry.range),
-        entry.hash,
-        entry.reason
+        format_path(entry.path(), entry.range()),
+        entry.hash(),
+        entry.reason()
     )
 }
 

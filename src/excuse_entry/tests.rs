@@ -4,11 +4,18 @@ use crate::excuse_parser::ParseError;
 const H: &str = "a1b2c3d4e5f6";
 
 fn entry(path: &str, range: (u32, u32), hash: &str, reason: &str) -> Entry {
-    Entry {
-        path: path.to_string(),
-        range,
-        hash: hash.to_string(),
-        reason: reason.to_string(),
+    match Entry::new(path, range, hash, reason) {
+        Ok(entry) => entry,
+        Err(err) => panic!("expected {path:?} {range:?} {hash:?} {reason:?} to build, got {err:?}"),
+    }
+}
+
+fn new_error(path: &str, range: (u32, u32), hash: &str, reason: &str) -> EntryError {
+    match Entry::new(path, range, hash, reason) {
+        Err(err) => err,
+        Ok(entry) => {
+            panic!("expected {path:?} {range:?} {hash:?} {reason:?} to fail, got {entry:?}")
+        }
     }
 }
 
@@ -209,8 +216,8 @@ mod entries {
 
     #[test]
     fn hash_with_only_digits_or_only_letters() {
-        assert_eq!(parse_entry("a.ex:3 012345678901 r").hash, "012345678901");
-        assert_eq!(parse_entry("a.ex:3 abcdefabcdef r").hash, "abcdefabcdef");
+        assert_eq!(parse_entry("a.ex:3 012345678901 r").hash(), "012345678901");
+        assert_eq!(parse_entry("a.ex:3 abcdefabcdef r").hash(), "abcdefabcdef");
     }
 
     #[test]
@@ -590,6 +597,176 @@ mod reason_errors {
     fn unicode_whitespace_only_reason() {
         assert_missing_reason("a.ex:3 a1b2c3d4e5f6 \u{a0}");
         assert_missing_reason("a.ex:3 a1b2c3d4e5f6 \u{3000} \u{a0}");
+    }
+}
+
+mod construction {
+    use super::*;
+
+    #[test]
+    fn valid_entry() {
+        let entry = entry("lib/a.ex", (10, 14), H, "Some reason");
+        assert_eq!(entry.path(), "lib/a.ex");
+        assert_eq!(entry.range(), (10, 14));
+        assert_eq!(entry.hash(), H);
+        assert_eq!(entry.reason(), "Some reason");
+    }
+
+    #[test]
+    fn any_non_empty_path_is_accepted() {
+        for path in [
+            "a",
+            " ",
+            ":",
+            "#",
+            "\"",
+            "\\",
+            "a b:c#d",
+            "a\nb",
+            "日本.ex",
+            "/abs/a.ex",
+            "../a.ex",
+        ] {
+            assert_eq!(entry(path, (1, 1), H, "r").path(), path);
+        }
+    }
+
+    #[test]
+    fn single_line_and_largest_ranges() {
+        assert_eq!(entry("a.ex", (1, 1), H, "r").range(), (1, 1));
+        assert_eq!(entry("a.ex", (7, 7), H, "r").range(), (7, 7));
+        assert_eq!(entry("a.ex", (1, u32::MAX), H, "r").range(), (1, u32::MAX));
+        assert_eq!(
+            entry("a.ex", (u32::MAX, u32::MAX), H, "r").range(),
+            (u32::MAX, u32::MAX)
+        );
+    }
+
+    #[test]
+    fn empty_path() {
+        assert!(matches!(
+            new_error("", (1, 1), H, "r"),
+            EntryError::InvalidRange(_)
+        ));
+    }
+
+    #[test]
+    fn line_zero() {
+        assert!(matches!(
+            new_error("a.ex", (0, 0), H, "r"),
+            EntryError::InvalidRange(_)
+        ));
+        assert!(matches!(
+            new_error("a.ex", (0, 3), H, "r"),
+            EntryError::InvalidRange(_)
+        ));
+    }
+
+    #[test]
+    fn end_before_start() {
+        assert!(matches!(
+            new_error("a.ex", (3, 2), H, "r"),
+            EntryError::InvalidRange(_)
+        ));
+        assert!(matches!(
+            new_error("a.ex", (u32::MAX, 1), H, "r"),
+            EntryError::InvalidRange(_)
+        ));
+    }
+
+    #[test]
+    fn invalid_hash() {
+        for hash in [
+            "",
+            "a1b2c3d4e5f",
+            "a1b2c3d4e5f6a",
+            "A1B2C3D4E5F6",
+            "a1b2c3d4e5fg",
+            "a1b2c3d4e5é",
+            "*",
+            " a1b2c3d4e5f6",
+            "a1b2c3d4e5f6 ",
+            "a1b2c3 4e5f6",
+        ] {
+            match new_error("a.ex", (1, 1), hash, "r") {
+                EntryError::InvalidHash(reported) => assert_eq!(reported, hash),
+                err => panic!("expected the hash {hash:?} to be invalid, got {err:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn empty_reason() {
+        for reason in [
+            "",
+            " ",
+            "\t",
+            " \t ",
+            "\u{a0}",
+            "\u{3000}",
+            "\n",
+            "\r\n",
+            "\r",
+            " \n \r\n ",
+        ] {
+            let err = new_error("a.ex", (1, 1), H, reason);
+            assert!(
+                matches!(err, EntryError::MissingReason),
+                "{reason:?} gave {err:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn reason_is_trimmed() {
+        assert_eq!(entry("a.ex", (1, 1), H, "  r  ").reason(), "r");
+        assert_eq!(entry("a.ex", (1, 1), H, "\tr\t").reason(), "r");
+        assert_eq!(entry("a.ex", (1, 1), H, "\u{a0}r\u{3000}").reason(), "r");
+        assert_eq!(entry("a.ex", (1, 1), H, "\nr\r\n").reason(), "r");
+    }
+
+    #[test]
+    fn line_breaks_in_the_reason_become_spaces() {
+        assert_eq!(entry("a.ex", (1, 1), H, "a\nb").reason(), "a b");
+        assert_eq!(entry("a.ex", (1, 1), H, "a\rb").reason(), "a b");
+        assert_eq!(entry("a.ex", (1, 1), H, "a\r\nb").reason(), "a b");
+        assert_eq!(entry("a.ex", (1, 1), H, "a\n\nb").reason(), "a  b");
+        assert_eq!(entry("a.ex", (1, 1), H, "a\r\n\r\nb").reason(), "a  b");
+        assert_eq!(entry("a.ex", (1, 1), H, "a\n\rb").reason(), "a  b");
+        assert_eq!(
+            entry("a.ex", (1, 1), H, "one\ntwo\nthree").reason(),
+            "one two three"
+        );
+    }
+
+    #[test]
+    fn inner_whitespace_of_the_reason_is_kept() {
+        assert_eq!(entry("a.ex", (1, 1), H, "a  b \t c").reason(), "a  b \t c");
+    }
+
+    #[test]
+    fn errors_follow_field_order() {
+        assert!(matches!(
+            new_error("", (0, 0), "x", ""),
+            EntryError::InvalidRange(_)
+        ));
+        assert!(matches!(
+            new_error("a.ex", (1, 1), "x", ""),
+            EntryError::InvalidHash(_)
+        ));
+    }
+
+    #[test]
+    fn entry_with_a_multi_line_reason_is_written_on_one_line() {
+        let entry = entry("a.ex", (3, 3), H, "first\r\nsecond\n");
+        assert_eq!(format_entry(&entry), "a.ex:3 a1b2c3d4e5f6 first second");
+    }
+
+    #[test]
+    fn parsed_reason_goes_through_the_same_rules() {
+        assert_entry("a.ex:3 a1b2c3d4e5f6 a\rb", "a.ex", (3, 3), "a b");
+        assert_entry("a.ex:3 a1b2c3d4e5f6 r\r", "a.ex", (3, 3), "r");
+        assert_eq!(parse_entry("a.ex:3 a1b2c3d4e5f6 a\rb").reason(), "a b");
     }
 }
 
