@@ -2,8 +2,6 @@ static COLON: &'static str = ":";
 static DASH: &'static str = "-";
 
 pub(crate) fn format_path(path: &str, range: (u32, u32)) -> String {
-    println!("path: {:?}", path);
-    println!("needs_quotes(path): {:?}", needs_quotes(path));
     let new_path = if needs_quotes(path) {
         escape_and_quote(path)
     } else {
@@ -21,7 +19,7 @@ fn format_range((a, b): (u32, u32)) -> String {
     }
 }
 
-fn needs_quotes(path: &str) -> bool {
+pub(crate) fn needs_quotes(path: &str) -> bool {
     path.chars().any(char_needs_quoting)
 }
 

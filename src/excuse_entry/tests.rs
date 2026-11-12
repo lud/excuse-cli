@@ -1,0 +1,714 @@
+use super::*;
+use crate::excuse_parser::ParseError;
+
+const H: &str = "a1b2c3d4e5f6";
+
+fn entry(path: &str, range: (u32, u32), hash: &str, reason: &str) -> Entry {
+    Entry {
+        path: path.to_string(),
+        range,
+        hash: hash.to_string(),
+        reason: reason.to_string(),
+    }
+}
+
+fn parse_entry(line: &str) -> Entry {
+    match parse_line(line) {
+        Ok(Line::Entry(entry)) => entry,
+        other => panic!("expected {line:?} to parse as an entry, got {other:?}"),
+    }
+}
+
+fn assert_entry(line: &str, path: &str, range: (u32, u32), reason: &str) {
+    assert_eq!(
+        parse_entry(line),
+        entry(path, range, H, reason),
+        "line {line:?}"
+    );
+}
+
+fn assert_comment(line: &str, text: &str) {
+    match parse_line(line) {
+        Ok(Line::Comment(comment)) => assert_eq!(comment, text, "line {line:?}"),
+        other => panic!("expected {line:?} to parse as a comment, got {other:?}"),
+    }
+}
+
+fn assert_blank(line: &str) {
+    match parse_line(line) {
+        Ok(Line::Blank) => {}
+        other => panic!("expected {line:?} to parse as blank, got {other:?}"),
+    }
+}
+
+fn assert_invalid_range(line: &str) {
+    match parse_line(line) {
+        Err(EntryError::InvalidRange(_)) => {}
+        other => panic!("expected {line:?} to have an invalid range, got {other:?}"),
+    }
+}
+
+fn assert_path_needs_quotes(line: &str, path: &str) {
+    match parse_line(line) {
+        Err(EntryError::PathNeedsQuotes(reported)) => assert_eq!(reported, path, "line {line:?}"),
+        other => panic!("expected {line:?} to need quotes around {path:?}, got {other:?}"),
+    }
+}
+
+fn assert_missing_hash(line: &str) {
+    match parse_line(line) {
+        Err(EntryError::MissingHash) => {}
+        other => panic!("expected {line:?} to miss its hash, got {other:?}"),
+    }
+}
+
+fn assert_invalid_hash(line: &str, hash: &str) {
+    match parse_line(line) {
+        Err(EntryError::InvalidHash(reported)) => assert_eq!(reported, hash, "line {line:?}"),
+        other => panic!("expected {line:?} to have the invalid hash {hash:?}, got {other:?}"),
+    }
+}
+
+fn assert_missing_reason(line: &str) {
+    match parse_line(line) {
+        Err(EntryError::MissingReason) => {}
+        other => panic!("expected {line:?} to miss its reason, got {other:?}"),
+    }
+}
+
+mod blank_lines {
+    use super::*;
+
+    #[test]
+    fn empty_line() {
+        assert_blank("");
+    }
+
+    #[test]
+    fn spaces_and_tabs_only() {
+        assert_blank(" ");
+        assert_blank("    ");
+        assert_blank("\t");
+        assert_blank(" \t  \t");
+    }
+
+    #[test]
+    fn other_whitespace_is_not_blank() {
+        assert!(parse_line("\u{a0}").is_err());
+        assert!(parse_line("\u{3000}").is_err());
+        assert!(parse_line("\u{c}").is_err());
+    }
+}
+
+mod comments {
+    use super::*;
+
+    #[test]
+    fn hash_sign_alone() {
+        assert_comment("#", "#");
+    }
+
+    #[test]
+    fn comment_text() {
+        assert_comment("# Some text", "# Some text");
+        assert_comment("#text", "#text");
+        assert_comment("## Title", "## Title");
+    }
+
+    #[test]
+    fn indentation_is_dropped() {
+        assert_comment("  # text", "# text");
+        assert_comment("\t# text", "# text");
+        assert_comment(" \t \t# text", "# text");
+    }
+
+    #[test]
+    fn trailing_whitespace_is_kept() {
+        assert_comment("# text  ", "# text  ");
+        assert_comment("# text\t", "# text\t");
+        assert_comment("#  ", "#  ");
+        assert_comment("  #  ", "#  ");
+    }
+
+    #[test]
+    fn inner_whitespace_is_kept() {
+        assert_comment("#  a \t b", "#  a \t b");
+    }
+
+    #[test]
+    fn comment_that_looks_like_an_entry() {
+        assert_comment(
+            "#lib/a.ex:3 a1b2c3d4e5f6 Some reason",
+            "#lib/a.ex:3 a1b2c3d4e5f6 Some reason",
+        );
+        assert_comment(
+            "# lib/a.ex:3 a1b2c3d4e5f6 Some reason",
+            "# lib/a.ex:3 a1b2c3d4e5f6 Some reason",
+        );
+    }
+
+    #[test]
+    fn unicode_comment() {
+        assert_comment("# café 日本語 😀", "# café 日本語 😀");
+    }
+
+    #[test]
+    fn non_breaking_space_before_the_hash_sign_is_not_indentation() {
+        assert!(!matches!(parse_line("\u{a0}# text"), Ok(Line::Comment(_))));
+    }
+}
+
+mod entries {
+    use super::*;
+
+    #[test]
+    fn single_line_entry() {
+        assert_entry(
+            "lib/a.ex:3 a1b2c3d4e5f6 Some reason",
+            "lib/a.ex",
+            (3, 3),
+            "Some reason",
+        );
+    }
+
+    #[test]
+    fn line_range_entry() {
+        assert_entry(
+            "lib/a.ex:10-14 a1b2c3d4e5f6 Some reason",
+            "lib/a.ex",
+            (10, 14),
+            "Some reason",
+        );
+    }
+
+    #[test]
+    fn quoted_path() {
+        assert_entry(
+            r#""docs/my file.ex":42 a1b2c3d4e5f6 Some reason"#,
+            "docs/my file.ex",
+            (42, 42),
+            "Some reason",
+        );
+    }
+
+    #[test]
+    fn line_numbers_with_sign_and_leading_zeros() {
+        assert_entry("a.ex:+012 a1b2c3d4e5f6 r", "a.ex", (12, 12), "r");
+        assert_entry("a.ex:003-0004 a1b2c3d4e5f6 r", "a.ex", (3, 4), "r");
+    }
+
+    #[test]
+    fn unicode_path() {
+        assert_entry(
+            "lib/café/日本.ex:3 a1b2c3d4e5f6 r",
+            "lib/café/日本.ex",
+            (3, 3),
+            "r",
+        );
+    }
+
+    #[test]
+    fn hash_with_only_digits_or_only_letters() {
+        assert_eq!(parse_entry("a.ex:3 012345678901 r").hash, "012345678901");
+        assert_eq!(parse_entry("a.ex:3 abcdefabcdef r").hash, "abcdefabcdef");
+    }
+
+    #[test]
+    fn single_character_reason() {
+        assert_entry("a.ex:3 a1b2c3d4e5f6 x", "a.ex", (3, 3), "x");
+    }
+
+    #[test]
+    fn reason_inner_whitespace_is_kept() {
+        assert_entry("a.ex:3 a1b2c3d4e5f6 a  b \t c", "a.ex", (3, 3), "a  b \t c");
+    }
+
+    #[test]
+    fn reason_with_hash_sign_is_not_a_comment() {
+        assert_entry("a.ex:3 a1b2c3d4e5f6 See #12", "a.ex", (3, 3), "See #12");
+        assert_entry(
+            "a.ex:3 a1b2c3d4e5f6 # not a comment",
+            "a.ex",
+            (3, 3),
+            "# not a comment",
+        );
+    }
+
+    #[test]
+    fn reason_with_special_characters() {
+        assert_entry(
+            r#"a.ex:3 a1b2c3d4e5f6 "quoted" a:b \ back"#,
+            "a.ex",
+            (3, 3),
+            r#""quoted" a:b \ back"#,
+        );
+        assert_entry(
+            "a.ex:3 a1b2c3d4e5f6 café 日本語 😀",
+            "a.ex",
+            (3, 3),
+            "café 日本語 😀",
+        );
+    }
+
+    #[test]
+    fn reason_that_looks_like_fields() {
+        assert_entry(
+            "a.ex:3 a1b2c3d4e5f6 b.ex:4 0123456789ab",
+            "a.ex",
+            (3, 3),
+            "b.ex:4 0123456789ab",
+        );
+    }
+}
+
+mod field_separators {
+    use super::*;
+
+    #[test]
+    fn leading_spaces_and_tabs_are_dropped() {
+        assert_entry("   a.ex:3 a1b2c3d4e5f6 r", "a.ex", (3, 3), "r");
+        assert_entry("\ta.ex:3 a1b2c3d4e5f6 r", "a.ex", (3, 3), "r");
+        assert_entry(" \t a.ex:3 a1b2c3d4e5f6 r", "a.ex", (3, 3), "r");
+    }
+
+    #[test]
+    fn several_spaces_between_fields() {
+        assert_entry("a.ex:3    a1b2c3d4e5f6     r", "a.ex", (3, 3), "r");
+    }
+
+    #[test]
+    fn tabs_between_fields() {
+        assert_entry("a.ex:3\ta1b2c3d4e5f6\tr", "a.ex", (3, 3), "r");
+        assert_entry("a.ex:3\t\ta1b2c3d4e5f6\t\tr", "a.ex", (3, 3), "r");
+    }
+
+    #[test]
+    fn mixed_spaces_and_tabs_between_fields() {
+        assert_entry("a.ex:3 \t a1b2c3d4e5f6\t \tr", "a.ex", (3, 3), "r");
+    }
+
+    #[test]
+    fn reason_is_trimmed() {
+        assert_entry("a.ex:3 a1b2c3d4e5f6 r   ", "a.ex", (3, 3), "r");
+        assert_entry("a.ex:3 a1b2c3d4e5f6 r\t \t", "a.ex", (3, 3), "r");
+    }
+
+    #[test]
+    fn reason_is_trimmed_of_unicode_whitespace() {
+        assert_entry("a.ex:3 a1b2c3d4e5f6 r\u{a0}", "a.ex", (3, 3), "r");
+        assert_entry("a.ex:3 a1b2c3d4e5f6 r\u{3000}", "a.ex", (3, 3), "r");
+        assert_entry("a.ex:3 a1b2c3d4e5f6 \u{a0}r", "a.ex", (3, 3), "r");
+    }
+
+    #[test]
+    fn other_whitespace_does_not_separate_range_and_hash() {
+        assert_invalid_range("a.ex:3\u{a0}a1b2c3d4e5f6 r");
+        assert_invalid_range("a.ex:3\u{3000}a1b2c3d4e5f6 r");
+        assert_invalid_range("a.ex:3\u{c}a1b2c3d4e5f6 r");
+        assert_invalid_range("a.ex:3\u{b}a1b2c3d4e5f6 r");
+    }
+
+    #[test]
+    fn other_whitespace_does_not_separate_hash_and_reason() {
+        assert_invalid_hash("a.ex:3 a1b2c3d4e5f6\u{a0}r", "a1b2c3d4e5f6\u{a0}r");
+        assert_invalid_hash("a.ex:3 a1b2c3d4e5f6\u{c}r", "a1b2c3d4e5f6\u{c}r");
+    }
+
+    #[test]
+    fn spaces_inside_a_quoted_path_do_not_separate_fields() {
+        assert_entry(
+            r#""my  dir/a b.ex":3 a1b2c3d4e5f6 r"#,
+            "my  dir/a b.ex",
+            (3, 3),
+            "r",
+        );
+        assert_entry(r#"" a.ex ":3 a1b2c3d4e5f6 r"#, " a.ex ", (3, 3), "r");
+    }
+
+    #[test]
+    fn literal_tab_inside_a_quoted_path_does_not_separate_fields() {
+        assert_entry("\"a\tb.ex\":3 a1b2c3d4e5f6 r", "a\tb.ex", (3, 3), "r");
+    }
+
+    #[test]
+    fn escaped_quote_does_not_close_the_quoted_path() {
+        assert_entry(r#""a\" b.ex":3 a1b2c3d4e5f6 r"#, r#"a" b.ex"#, (3, 3), "r");
+    }
+
+    #[test]
+    fn escaped_backslash_before_the_closing_quote() {
+        assert_entry(r#""a b\\":3 a1b2c3d4e5f6 r"#, r"a b\", (3, 3), "r");
+        assert_invalid_range(r#""a\\" b":3 a1b2c3d4e5f6 r"#);
+    }
+
+    #[test]
+    fn space_between_quoted_path_and_lines() {
+        assert_invalid_range(r#""a b.ex" :3 a1b2c3d4e5f6 r"#);
+    }
+
+    #[test]
+    fn quote_inside_the_field_does_not_open_a_quoted_path() {
+        assert_invalid_range(r#"a"b c":3 a1b2c3d4e5f6 r"#);
+        assert_invalid_range(r#"lib/"my file.ex":3 a1b2c3d4e5f6 r"#);
+    }
+
+    #[test]
+    fn quoted_path_with_spaces_after_leading_whitespace() {
+        assert_entry(
+            " \t \"my file.ex\":3 a1b2c3d4e5f6 r",
+            "my file.ex",
+            (3, 3),
+            "r",
+        );
+    }
+}
+
+mod range_errors {
+    use super::*;
+
+    #[test]
+    fn missing_colon() {
+        assert_invalid_range("lib/a.ex a1b2c3d4e5f6 r");
+    }
+
+    #[test]
+    fn missing_lines() {
+        assert_invalid_range("lib/a.ex: a1b2c3d4e5f6 r");
+    }
+
+    #[test]
+    fn line_zero() {
+        assert_invalid_range("a.ex:0 a1b2c3d4e5f6 r");
+        assert_invalid_range("a.ex:0-3 a1b2c3d4e5f6 r");
+    }
+
+    #[test]
+    fn end_before_start() {
+        assert_invalid_range("a.ex:5-3 a1b2c3d4e5f6 r");
+    }
+
+    #[test]
+    fn invalid_line_number() {
+        assert_invalid_range("a.ex:x a1b2c3d4e5f6 r");
+        assert_invalid_range("a.ex:3- a1b2c3d4e5f6 r");
+        assert_invalid_range("a.ex:3-4-5 a1b2c3d4e5f6 r");
+    }
+
+    #[test]
+    fn range_glued_to_hash() {
+        assert_invalid_range("a.ex:3a1b2c3d4e5f6 r");
+    }
+
+    #[test]
+    fn unterminated_quoted_path() {
+        assert_invalid_range(r#""a.ex:3 a1b2c3d4e5f6 r"#);
+        assert_invalid_range(r#""a b.ex:3 a1b2c3d4e5f6 r"#);
+        assert_invalid_range(r#"""#);
+        assert_invalid_range(r#""a\"#);
+    }
+
+    #[test]
+    fn empty_quoted_path() {
+        assert_invalid_range(r#""":3 a1b2c3d4e5f6 r"#);
+    }
+
+    #[test]
+    fn text_between_closing_quote_and_colon() {
+        assert_invalid_range(r#""a"b.ex:3 a1b2c3d4e5f6 r"#);
+    }
+
+    #[test]
+    fn quoted_path_that_is_not_the_whole_path() {
+        assert_invalid_range(r#""a":"b":3 a1b2c3d4e5f6 r"#);
+        assert_invalid_range(r#"a:"b":3 a1b2c3d4e5f6 r"#);
+        assert_invalid_range(r#""a":3:4 a1b2c3d4e5f6 r"#);
+    }
+
+    #[test]
+    fn invalid_escape_in_quoted_path() {
+        assert_invalid_range(r#""a\e":3 a1b2c3d4e5f6 r"#);
+        assert_invalid_range(r#""a\x41":3 a1b2c3d4e5f6 r"#);
+    }
+
+    #[test]
+    fn range_errors_keep_the_parser_error() {
+        assert!(matches!(
+            parse_line("a.ex:0 a1b2c3d4e5f6 r"),
+            Err(EntryError::InvalidRange(ParseError::InvalidLineNo(_)))
+        ));
+        assert!(matches!(
+            parse_line("a.ex:5-3 a1b2c3d4e5f6 r"),
+            Err(EntryError::InvalidRange(ParseError::InvalidRange(_)))
+        ));
+        assert!(matches!(
+            parse_line("a.ex a1b2c3d4e5f6 r"),
+            Err(EntryError::InvalidRange(ParseError::InvalidBlockRef(_)))
+        ));
+    }
+
+    #[test]
+    fn invalid_range_is_reported_before_other_fields() {
+        assert_invalid_range("a.ex:0");
+        assert_invalid_range("a.ex:0 xyz");
+        assert_invalid_range("a.ex:0 a1b2c3d4e5f6");
+    }
+}
+
+mod quoting {
+    use super::*;
+
+    #[test]
+    fn unquoted_path_with_colon() {
+        assert_path_needs_quotes("a:b.ex:3 a1b2c3d4e5f6 r", "a:b.ex");
+        assert_path_needs_quotes("::3 a1b2c3d4e5f6 r", ":");
+        assert_path_needs_quotes("a.ex::3 a1b2c3d4e5f6 r", "a.ex:");
+    }
+
+    #[test]
+    fn unquoted_path_with_double_quote() {
+        assert_path_needs_quotes(r#"a"b.ex:3 a1b2c3d4e5f6 r"#, r#"a"b.ex"#);
+        assert_path_needs_quotes(r#"a.ex":3 a1b2c3d4e5f6 r"#, r#"a.ex""#);
+    }
+
+    #[test]
+    fn unquoted_path_with_backslash() {
+        assert_path_needs_quotes(r"a\b.ex:3 a1b2c3d4e5f6 r", r"a\b.ex");
+        assert_path_needs_quotes(r"C:\lib\a.ex:3 a1b2c3d4e5f6 r", r"C:\lib\a.ex");
+    }
+
+    #[test]
+    fn unquoted_path_with_hash_sign() {
+        assert_path_needs_quotes("lib/a#b.ex:3 a1b2c3d4e5f6 r", "lib/a#b.ex");
+    }
+
+    #[test]
+    fn unquoted_path_with_unicode_whitespace() {
+        assert_path_needs_quotes("a\u{a0}b.ex:3 a1b2c3d4e5f6 r", "a\u{a0}b.ex");
+        assert_path_needs_quotes("a\u{3000}b.ex:3 a1b2c3d4e5f6 r", "a\u{3000}b.ex");
+    }
+
+    #[test]
+    fn unquoted_path_with_control_characters() {
+        assert_path_needs_quotes("a\u{1}b.ex:3 a1b2c3d4e5f6 r", "a\u{1}b.ex");
+        assert_path_needs_quotes("a\u{7f}b.ex:3 a1b2c3d4e5f6 r", "a\u{7f}b.ex");
+        assert_path_needs_quotes("a\u{b}b.ex:3 a1b2c3d4e5f6 r", "a\u{b}b.ex");
+    }
+
+    #[test]
+    fn quoted_path_that_does_not_need_quotes_is_accepted() {
+        assert_entry(r#""a.ex":3 a1b2c3d4e5f6 r"#, "a.ex", (3, 3), "r");
+    }
+
+    #[test]
+    fn quoted_path_escapes_are_decoded() {
+        assert_entry(r#""a\tb.ex":3 a1b2c3d4e5f6 r"#, "a\tb.ex", (3, 3), "r");
+        assert_entry(r#""a\\b.ex":3 a1b2c3d4e5f6 r"#, r"a\b.ex", (3, 3), "r");
+        assert_entry(r#""a\u0001b":3 a1b2c3d4e5f6 r"#, "a\u{1}b", (3, 3), "r");
+        assert_entry(r#""a:b.ex":3 a1b2c3d4e5f6 r"#, "a:b.ex", (3, 3), "r");
+        assert_entry(r##""#a.ex":3 a1b2c3d4e5f6 r"##, "#a.ex", (3, 3), "r");
+    }
+}
+
+mod hash_errors {
+    use super::*;
+
+    #[test]
+    fn missing_hash() {
+        assert_missing_hash("a.ex:3");
+        assert_missing_hash("a.ex:3   ");
+        assert_missing_hash("a.ex:3\t");
+        assert_missing_hash("  a.ex:3");
+        assert_missing_hash(r#""a b.ex":3"#);
+    }
+
+    #[test]
+    fn too_short() {
+        assert_invalid_hash("a.ex:3 a1b2c3d4e5f r", "a1b2c3d4e5f");
+        assert_invalid_hash("a.ex:3 a r", "a");
+    }
+
+    #[test]
+    fn too_long() {
+        assert_invalid_hash("a.ex:3 a1b2c3d4e5f6a r", "a1b2c3d4e5f6a");
+        assert_invalid_hash("a.ex:3 a1b2c3d4e5f6a7b8c9d0 r", "a1b2c3d4e5f6a7b8c9d0");
+    }
+
+    #[test]
+    fn uppercase() {
+        assert_invalid_hash("a.ex:3 A1B2C3D4E5F6 r", "A1B2C3D4E5F6");
+        assert_invalid_hash("a.ex:3 a1b2c3d4e5F6 r", "a1b2c3d4e5F6");
+    }
+
+    #[test]
+    fn non_hex_characters() {
+        assert_invalid_hash("a.ex:3 a1b2c3d4e5fg r", "a1b2c3d4e5fg");
+        assert_invalid_hash("a.ex:3 a1b2c3d4e5f- r", "a1b2c3d4e5f-");
+        assert_invalid_hash("a.ex:3 0xb2c3d4e5f6 r", "0xb2c3d4e5f6");
+    }
+
+    #[test]
+    fn non_ascii_characters() {
+        assert_invalid_hash("a.ex:3 a1b2c3d4e5é r", "a1b2c3d4e5é");
+        assert_invalid_hash("a.ex:3 a1b2c3d4e5f٣ r", "a1b2c3d4e5f٣");
+        assert_invalid_hash("a.ex:3 ａ1b2c3d4e5f6 r", "ａ1b2c3d4e5f6");
+    }
+
+    #[test]
+    fn whole_file_marker_is_not_supported_yet() {
+        assert_invalid_range("vendor/lib.js * Vendored code");
+        assert_invalid_hash("vendor/lib.js:3 * Vendored code", "*");
+    }
+
+    #[test]
+    fn hash_glued_to_reason() {
+        assert_invalid_hash("a.ex:3 a1b2c3d4e5f6reason", "a1b2c3d4e5f6reason");
+    }
+
+    #[test]
+    fn invalid_hash_is_reported_before_missing_reason() {
+        assert_invalid_hash("a.ex:3 xyz", "xyz");
+        assert_invalid_hash("a.ex:3 xyz  ", "xyz");
+    }
+}
+
+mod reason_errors {
+    use super::*;
+
+    #[test]
+    fn missing_reason() {
+        assert_missing_reason("a.ex:3 a1b2c3d4e5f6");
+    }
+
+    #[test]
+    fn whitespace_only_reason() {
+        assert_missing_reason("a.ex:3 a1b2c3d4e5f6   ");
+        assert_missing_reason("a.ex:3 a1b2c3d4e5f6\t");
+        assert_missing_reason("a.ex:3 a1b2c3d4e5f6 \t ");
+    }
+
+    #[test]
+    fn unicode_whitespace_only_reason() {
+        assert_missing_reason("a.ex:3 a1b2c3d4e5f6 \u{a0}");
+        assert_missing_reason("a.ex:3 a1b2c3d4e5f6 \u{3000} \u{a0}");
+    }
+}
+
+mod formatting {
+    use super::*;
+
+    #[test]
+    fn single_line_entry() {
+        assert_eq!(
+            format_entry(&entry("lib/a.ex", (3, 3), H, "Some reason")),
+            "lib/a.ex:3 a1b2c3d4e5f6 Some reason"
+        );
+    }
+
+    #[test]
+    fn line_range_entry() {
+        assert_eq!(
+            format_entry(&entry("lib/a.ex", (10, 14), H, "Some reason")),
+            "lib/a.ex:10-14 a1b2c3d4e5f6 Some reason"
+        );
+    }
+
+    #[test]
+    fn path_that_needs_quotes() {
+        assert_eq!(
+            format_entry(&entry("docs/my file.ex", (42, 42), H, "r")),
+            r#""docs/my file.ex":42 a1b2c3d4e5f6 r"#
+        );
+        assert_eq!(
+            format_entry(&entry("a\tb", (1, 2), H, "r")),
+            r#""a\tb":1-2 a1b2c3d4e5f6 r"#
+        );
+    }
+
+    #[test]
+    fn reason_inner_whitespace_is_kept() {
+        assert_eq!(
+            format_entry(&entry("a.ex", (3, 3), H, "a  b \t c")),
+            "a.ex:3 a1b2c3d4e5f6 a  b \t c"
+        );
+    }
+
+    #[test]
+    fn parsed_entry_is_written_normalized() {
+        let parsed = parse_entry(" \t\"a.ex\":+03-0004 \t a1b2c3d4e5f6 \t some   reason \t ");
+        assert_eq!(format_entry(&parsed), "a.ex:3-4 a1b2c3d4e5f6 some   reason");
+    }
+}
+
+mod round_trip {
+    use super::*;
+
+    const PATHS: &[&str] = &[
+        "a.ex",
+        "lib/a.ex",
+        "./a.ex",
+        "../a.ex",
+        "/home/me/a.ex",
+        "docs/my file.ex",
+        " a.ex",
+        "a.ex ",
+        ":",
+        "a:b.ex",
+        "a.ex:3",
+        "#a.ex",
+        "lib/a#b.ex",
+        "a\"b.ex",
+        "\"a\":3",
+        "a\\b",
+        r"C:\lib\a.ex",
+        "a\tb",
+        "a\nb",
+        "a\0b",
+        "a\u{1}b",
+        "a\u{b}b",
+        "a\u{a0}b",
+        "a\u{3000}b",
+        "\u{feff}a.ex",
+        "lib/café/日本.ex",
+        "😀.ex",
+        "*",
+        "-",
+    ];
+
+    const REASONS: &[&str] = &[
+        "r",
+        "Some reason",
+        "a  b",
+        "a\tb",
+        "See #12",
+        "# not a comment",
+        "\"quoted\"",
+        "a:b \\ c",
+        "a1b2c3d4e5f6",
+        "b.ex:4 0123456789ab",
+        "café 日本語 😀",
+    ];
+
+    const HASHES: &[&str] = &["a1b2c3d4e5f6", "000000000000", "ffffffffffff"];
+
+    #[test]
+    fn formatted_entries_parse_back() {
+        for path in PATHS {
+            for reason in REASONS {
+                for hash in HASHES {
+                    for range in [(1, 1), (10, 14), (1, u32::MAX)] {
+                        let entry = entry(path, range, hash, reason);
+                        let line = format_entry(&entry);
+                        match parse_line(&line) {
+                            Ok(Line::Entry(parsed)) => {
+                                assert_eq!(parsed, entry, "{entry:?} was formatted as {line:?}")
+                            }
+                            other => panic!(
+                                "{entry:?} was formatted as {line:?}, which parses as {other:?}"
+                            ),
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
