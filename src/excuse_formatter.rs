@@ -56,7 +56,7 @@ fn escape_and_quote(path: &str) -> String {
     for c in path.chars() {
         let escaped = escape_char(c);
 
-        if (escaped.is_some()) {
+        if escaped.is_some() {
             new_path.push_str(escaped.unwrap());
             continue;
         }

@@ -6,7 +6,7 @@ edition = "2024"
 [dependencies]
 thiserror = "2.0.21"
 winnow = "1.0.4"
-xxhash-rust = "0.8.19"
+xxhash-rust = { version = "0.8.19", features = ["xxh3"] }
 
 [[bin]]
 name = "excuse"

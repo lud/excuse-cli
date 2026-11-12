@@ -1,4 +1,6 @@
 use thiserror::Error;
+use xxhash_rust::xxh3::xxh3_64;
+
 pub(crate) struct LineSet(Vec<Vec<u8>>);
 
 #[derive(Error, Debug)]
@@ -7,13 +9,40 @@ pub enum RangeError {
     OutOfBoundsRange((u32, u32)),
 }
 
+const BOM: &[u8] = b"\xEF\xBB\xBF";
+
 pub(crate) fn from_bytes(bytes: &[u8]) -> LineSet {
-    todo!()
+    let bytes = bytes.strip_prefix(BOM).unwrap_or(bytes);
+
+    if bytes.is_empty() {
+        return LineSet(Vec::new());
+    }
+
+    let bytes = bytes.strip_suffix(b"\n").unwrap_or(bytes);
+    let lines = bytes
+        .split(|&byte| byte == b'\n')
+        .map(|line| line.trim_ascii_end().to_vec())
+        .collect();
+
+    LineSet(lines)
 }
 
 impl LineSet {
-    fn hash_range(&self, range: (u32, u32)) -> Result<String, RangeError> {
-        todo!()
+    pub(crate) fn hash_range(&self, range: (u32, u32)) -> Result<String, RangeError> {
+        let lines = self
+            .lines_in(range)
+            .ok_or(RangeError::OutOfBoundsRange(range))?;
+        let hash = xxh3_64(&lines.join(&b'\n'));
+        Ok(format!("{hash:016x}")[..12].to_string())
+    }
+
+    fn lines_in(&self, (start, end): (u32, u32)) -> Option<&[Vec<u8>]> {
+        let start = usize::try_from(start).ok()?;
+        let end = usize::try_from(end).ok()?;
+        if start == 0 || end < start {
+            return None;
+        }
+        self.0.get(start - 1..end)
     }
 }
 
