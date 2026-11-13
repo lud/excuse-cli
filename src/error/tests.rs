@@ -443,3 +443,65 @@ mod json {
         assert_eq!(decoded["details"]["path"], odd);
     }
 }
+
+mod command_line_errors {
+    use super::*;
+    use serde_json::json;
+
+    fn invalid_arguments() -> Error {
+        Error::InvalidArguments {
+            message: "unexpected argument '--nope' found".to_string(),
+        }
+    }
+
+    #[test]
+    fn codes() {
+        assert_eq!(
+            Error::CurrentDirUnavailable.code(),
+            "current_dir_unavailable"
+        );
+        assert_eq!(invalid_arguments().code(), "invalid_arguments");
+    }
+
+    #[test]
+    fn invalid_arguments_message_is_the_one_it_carries() {
+        assert_eq!(
+            invalid_arguments().to_string(),
+            "unexpected argument '--nope' found"
+        );
+    }
+
+    #[test]
+    fn current_directory_message() {
+        assert_eq!(
+            Error::CurrentDirUnavailable.to_string(),
+            "cannot use the current directory: it is unavailable or not valid UTF-8"
+        );
+    }
+
+    #[test]
+    fn json_has_empty_details() {
+        assert_eq!(
+            serde_json::to_value(Error::CurrentDirUnavailable).expect("encoding an error"),
+            json!({
+                "code": "current_dir_unavailable",
+                "message": "cannot use the current directory: it is unavailable or not valid UTF-8",
+                "details": {},
+            })
+        );
+        assert_eq!(
+            serde_json::to_value(invalid_arguments()).expect("encoding an error"),
+            json!({
+                "code": "invalid_arguments",
+                "message": "unexpected argument '--nope' found",
+                "details": {},
+            })
+        );
+    }
+
+    #[test]
+    fn neither_has_a_cause() {
+        assert!(Error::CurrentDirUnavailable.source().is_none());
+        assert!(invalid_arguments().source().is_none());
+    }
+}

@@ -345,6 +345,23 @@ mod causes {
 
 mod review_additions {
     use super::*;
+
+    #[test]
+    fn command_line_errors_have_no_path() {
+        assert_eq!(
+            render_error(&Error::CurrentDirUnavailable, ""),
+            "error: cannot use the current directory: it is unavailable or not valid UTF-8\n"
+        );
+        assert_eq!(
+            render_error(
+                &Error::InvalidArguments {
+                    message: "unexpected argument '/home/user/proj' found".to_string()
+                },
+                CWD
+            ),
+            "error: unexpected argument '/home/user/proj' found\n"
+        );
+    }
     use std::fmt;
 
     #[derive(Debug)]

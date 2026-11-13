@@ -1,5 +1,6 @@
 pub mod check;
 pub mod check_text;
+pub mod cli;
 pub mod coverage_comparison;
 pub mod coverage_format;
 pub mod coverage_lcov;

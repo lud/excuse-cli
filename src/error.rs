@@ -27,6 +27,10 @@ pub enum Error {
     Report(#[from] ReportError),
     #[error(transparent)]
     Source(#[from] EntryCheckError),
+    #[error("cannot use the current directory: it is unavailable or not valid UTF-8")]
+    CurrentDirUnavailable,
+    #[error("{message}")]
+    InvalidArguments { message: String },
 }
 
 impl Error {
@@ -48,6 +52,8 @@ impl Error {
             Error::Report(ReportError::SourceUnreadable { .. }) => "report_source_unreadable",
             Error::Report(ReportError::LineZero { .. }) => "report_line_zero",
             Error::Source(EntryCheckError::Unreadable { .. }) => "source_unreadable",
+            Error::CurrentDirUnavailable => "current_dir_unavailable",
+            Error::InvalidArguments { .. } => "invalid_arguments",
         }
     }
 }
@@ -145,6 +151,9 @@ impl serde::Serialize for Details<'_> {
                 let mut state = serializer.serialize_struct("Details", 1)?;
                 state.serialize_field("format", format)?;
                 state.end()
+            }
+            Error::CurrentDirUnavailable | Error::InvalidArguments { .. } => {
+                serializer.serialize_struct("Details", 0)?.end()
             }
         }
     }
