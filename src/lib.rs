@@ -1,3 +1,4 @@
+pub mod coverage_comparison;
 pub mod coverage_format;
 pub mod coverage_lcov;
 pub mod coverage_model;
@@ -25,8 +26,26 @@ pub fn use_unused_functions() {
     let _ = coverage.record("a", 1, true);
     let _ = coverage.line_state("a", 1);
     let _ = coverage.is_empty();
-    let _ = coverage.files();
-    let _ = coverage.instrumented_lines("a");
+    let excused = coverage_comparison::ExcusedRange {
+        entry: 0,
+        path: String::new(),
+        range: (1, 1),
+    };
+    let comparison = coverage_comparison::compare(&coverage, &[excused]);
+    let _ = (comparison.covered, comparison.excused, comparison.unexcused);
+    for problem in comparison.problems {
+        match problem {
+            coverage_comparison::CoverageProblem::Uncovered { path, range } => {
+                let _ = (path, range);
+            }
+            coverage_comparison::CoverageProblem::ExcusedCovered { entry, covered } => {
+                let _ = (entry, covered);
+            }
+            coverage_comparison::CoverageProblem::NothingToExcuse { entry } => {
+                let _ = entry;
+            }
+        }
+    }
     if let Ok(files) = coverage_lcov::parse_lcov(b"") {
         for file in files {
             let _ = (file.path, file.lines);
