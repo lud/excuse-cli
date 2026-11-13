@@ -1,4 +1,5 @@
 pub mod coverage_format;
+pub mod coverage_model;
 pub mod excuse_document;
 pub mod excuse_entry;
 pub mod excuse_formatter;
@@ -13,4 +14,10 @@ pub fn use_unused_functions() {
         let _ = excuse_document::format_document(&document);
     }
     let _ = excuse_hasher::from_bytes(b"a").hash_range((1, 1));
+    let mut coverage = coverage_model::Coverage::new();
+    let _ = coverage.record("a", 1, true);
+    let _ = coverage.line_state("a", 1);
+    let _ = coverage.is_empty();
+    let _ = coverage.files();
+    let _ = coverage.instrumented_lines("a");
 }
