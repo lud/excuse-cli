@@ -46,9 +46,28 @@ fn entry(path: &str, range: (u32, u32), reason: &str) -> Entry {
 
 fn commented(comments: &[&str], path: &str, range: (u32, u32), reason: &str) -> CommentedEntry {
     CommentedEntry {
+        line: None,
         comments: comments.iter().map(|c| c.to_string()).collect(),
         entry: entry(path, range, reason),
     }
+}
+
+// The entries of a document without their line numbers, to compare them with
+// entries built by hand.
+fn unlined(document: &Document) -> Vec<CommentedEntry> {
+    document
+        .entries
+        .iter()
+        .cloned()
+        .map(|entry| CommentedEntry {
+            line: None,
+            ..entry
+        })
+        .collect()
+}
+
+fn entry_lines(body: &str) -> Vec<Option<u32>> {
+    parse(body).entries.iter().map(|entry| entry.line).collect()
 }
 
 fn plain(path: &str, range: (u32, u32), reason: &str) -> CommentedEntry {
@@ -97,14 +116,20 @@ mod parsing {
     #[test]
     fn single_entry() {
         let document = parse("lib/a.ex:3 a1b2c3d4e5f6 Some reason\n");
-        assert_eq!(document.entries, [plain("lib/a.ex", (3, 3), "Some reason")]);
+        assert_eq!(
+            unlined(&document),
+            [plain("lib/a.ex", (3, 3), "Some reason")]
+        );
         assert!(document.trailing_comments.is_empty());
     }
 
     #[test]
     fn last_line_without_newline() {
         let document = parse("lib/a.ex:3 a1b2c3d4e5f6 Some reason");
-        assert_eq!(document.entries, [plain("lib/a.ex", (3, 3), "Some reason")]);
+        assert_eq!(
+            unlined(&document),
+            [plain("lib/a.ex", (3, 3), "Some reason")]
+        );
     }
 
     #[test]
@@ -127,7 +152,7 @@ mod parsing {
             "a.ex:1-5 a1b2c3d4e5f6 first\na.ex:1-5 a1b2c3d4e5f6 second\na.ex:3-9 a1b2c3d4e5f6 third\n",
         );
         assert_eq!(
-            document.entries,
+            unlined(&document),
             [
                 plain("a.ex", (1, 5), "first"),
                 plain("a.ex", (1, 5), "second"),
@@ -140,7 +165,7 @@ mod parsing {
     fn blank_lines_are_skipped() {
         let document = parse("\n\na.ex:1 a1b2c3d4e5f6 r\n\n  \t\nb.ex:1 a1b2c3d4e5f6 r\n\n\n");
         assert_eq!(
-            document.entries,
+            unlined(&document),
             [plain("a.ex", (1, 1), "r"), plain("b.ex", (1, 1), "r")]
         );
         assert!(document.trailing_comments.is_empty());
@@ -156,7 +181,7 @@ mod parsing {
     #[test]
     fn entry_fields_are_normalized() {
         let document = parse(" \t\"a.ex\":+03-0004 \t a1b2c3d4e5f6 \t some   reason \t \n");
-        assert_eq!(document.entries, [plain("a.ex", (3, 4), "some   reason")]);
+        assert_eq!(unlined(&document), [plain("a.ex", (3, 4), "some   reason")]);
     }
 
     #[test]
@@ -169,13 +194,13 @@ mod parsing {
             "# c\nversion = 1\nformat = \"lcov\"\nfoo = 1\n"
         );
         assert_eq!(document.frontmatter.unknown_keys, ["foo"]);
-        assert_eq!(document.entries, [plain("a.ex", (1, 1), "r")]);
+        assert_eq!(unlined(&document), [plain("a.ex", (1, 1), "r")]);
     }
 
     #[test]
     fn bom_is_accepted() {
         let document = parse_text("\u{feff}+++\nversion = 1\n+++\na.ex:1 a1b2c3d4e5f6 r\n");
-        assert_eq!(document.entries, [plain("a.ex", (1, 1), "r")]);
+        assert_eq!(unlined(&document), [plain("a.ex", (1, 1), "r")]);
     }
 
     #[test]
@@ -191,7 +216,7 @@ mod comments {
     fn comment_is_attached_to_the_next_entry() {
         let document = parse("# why\na.ex:1 a1b2c3d4e5f6 r\n");
         assert_eq!(
-            document.entries,
+            unlined(&document),
             [commented(&["# why"], "a.ex", (1, 1), "r")]
         );
         assert!(document.trailing_comments.is_empty());
@@ -201,7 +226,7 @@ mod comments {
     fn several_comment_lines() {
         let document = parse("# one\n# two\n# three\na.ex:1 a1b2c3d4e5f6 r\n");
         assert_eq!(
-            document.entries,
+            unlined(&document),
             [commented(
                 &["# one", "# two", "# three"],
                 "a.ex",
@@ -216,7 +241,7 @@ mod comments {
         let document =
             parse("a.ex:1 a1b2c3d4e5f6 r\n# for b\nb.ex:1 a1b2c3d4e5f6 r\nc.ex:1 a1b2c3d4e5f6 r\n");
         assert_eq!(
-            document.entries,
+            unlined(&document),
             [
                 plain("a.ex", (1, 1), "r"),
                 commented(&["# for b"], "b.ex", (1, 1), "r"),
@@ -229,7 +254,7 @@ mod comments {
     fn blank_lines_between_comments_do_not_split_them() {
         let document = parse("# header\n\n# one\n\n\n# two\na.ex:1 a1b2c3d4e5f6 r\n");
         assert_eq!(
-            document.entries,
+            unlined(&document),
             [commented(
                 &["# header", "# one", "# two"],
                 "a.ex",
@@ -243,7 +268,7 @@ mod comments {
     fn blank_line_between_comment_and_entry() {
         let document = parse("# why\n\n  \na.ex:1 a1b2c3d4e5f6 r\n");
         assert_eq!(
-            document.entries,
+            unlined(&document),
             [commented(&["# why"], "a.ex", (1, 1), "r")]
         );
     }
@@ -251,7 +276,7 @@ mod comments {
     #[test]
     fn trailing_comments() {
         let document = parse("a.ex:1 a1b2c3d4e5f6 r\n# end\n# of file\n");
-        assert_eq!(document.entries, [plain("a.ex", (1, 1), "r")]);
+        assert_eq!(unlined(&document), [plain("a.ex", (1, 1), "r")]);
         assert_eq!(document.trailing_comments, ["# end", "# of file"]);
     }
 
@@ -281,7 +306,7 @@ mod comments {
     fn comment_indentation_is_dropped_and_trailing_whitespace_kept() {
         let document = parse("  \t# why  \t\na.ex:1 a1b2c3d4e5f6 r\n");
         assert_eq!(
-            document.entries,
+            unlined(&document),
             [commented(&["# why  \t"], "a.ex", (1, 1), "r")]
         );
     }
@@ -290,7 +315,7 @@ mod comments {
     fn comment_that_looks_like_an_entry() {
         let document = parse("# a.ex:1 a1b2c3d4e5f6 r\nb.ex:1 a1b2c3d4e5f6 r\n");
         assert_eq!(
-            document.entries,
+            unlined(&document),
             [commented(&["# a.ex:1 a1b2c3d4e5f6 r"], "b.ex", (1, 1), "r")]
         );
     }
@@ -314,7 +339,7 @@ mod line_endings {
         );
         assert_eq!(document.frontmatter.raw, "version = 1\n");
         assert_eq!(
-            document.entries,
+            unlined(&document),
             [commented(&["# why"], "a.ex", (1, 1), "Some reason")]
         );
         assert_eq!(document.trailing_comments, ["# end"]);
@@ -324,7 +349,7 @@ mod line_endings {
     fn mixed_line_endings() {
         let document = parse("# one\r\n# two\na.ex:1 a1b2c3d4e5f6 r\r\nb.ex:1 a1b2c3d4e5f6 r\n");
         assert_eq!(
-            document.entries,
+            unlined(&document),
             [
                 commented(&["# one", "# two"], "a.ex", (1, 1), "r"),
                 plain("b.ex", (1, 1), "r")
@@ -336,7 +361,7 @@ mod line_endings {
     fn crlf_last_line_without_final_newline() {
         let document = parse("# why\r\na.ex:1 a1b2c3d4e5f6 r");
         assert_eq!(
-            document.entries,
+            unlined(&document),
             [commented(&["# why"], "a.ex", (1, 1), "r")]
         );
     }
@@ -344,7 +369,7 @@ mod line_endings {
     #[test]
     fn carriage_returns_ending_the_file_are_dropped() {
         let document = parse("a.ex:1 a1b2c3d4e5f6 r\r\n# end\r");
-        assert_eq!(document.entries, [plain("a.ex", (1, 1), "r")]);
+        assert_eq!(unlined(&document), [plain("a.ex", (1, 1), "r")]);
         assert_eq!(document.trailing_comments, ["# end"]);
 
         let document = parse("a.ex:1 a1b2c3d4e5f6 r\n# end \r\r");
@@ -354,11 +379,14 @@ mod line_endings {
     #[test]
     fn line_holding_only_carriage_returns_is_blank() {
         let document = parse("a.ex:1 a1b2c3d4e5f6 r\n\r");
-        assert_eq!(document.entries, [plain("a.ex", (1, 1), "r")]);
+        assert_eq!(unlined(&document), [plain("a.ex", (1, 1), "r")]);
         assert!(document.trailing_comments.is_empty());
 
         let document = parse("\r\r\n# c\n \r\r\na.ex:1 a1b2c3d4e5f6 r\n\r\r");
-        assert_eq!(document.entries, [commented(&["# c"], "a.ex", (1, 1), "r")]);
+        assert_eq!(
+            unlined(&document),
+            [commented(&["# c"], "a.ex", (1, 1), "r")]
+        );
     }
 
     #[test]
@@ -370,7 +398,10 @@ mod line_endings {
             "+++\nversion = 1\n+++\n\n# one\r# still one\na.ex:1 a1b2c3d4e5f6 r\n"
         );
         let reparsed = parse_text(&once);
-        assert_eq!(reparsed, parse(body));
+        let original = parse(body);
+        assert_eq!(unlined(&reparsed), unlined(&original));
+        assert_eq!(reparsed.frontmatter, original.frontmatter);
+        assert_eq!(reparsed.trailing_comments, original.trailing_comments);
         assert_eq!(format_document(&reparsed), once);
     }
 
@@ -386,14 +417,14 @@ mod line_endings {
     #[test]
     fn blank_crlf_lines() {
         let document = parse("\r\n  \r\na.ex:1 a1b2c3d4e5f6 r\r\n\r\n");
-        assert_eq!(document.entries, [plain("a.ex", (1, 1), "r")]);
+        assert_eq!(unlined(&document), [plain("a.ex", (1, 1), "r")]);
     }
 
     #[test]
     fn lone_carriage_return_does_not_split_lines() {
         let document = parse("# one\r# still one\na.ex:1 a1b2c3d4e5f6 a\rb\n");
         assert_eq!(
-            document.entries,
+            unlined(&document),
             [commented(&["# one\r# still one"], "a.ex", (1, 1), "a b")]
         );
     }
@@ -402,7 +433,7 @@ mod line_endings {
     fn carriage_returns_before_the_line_ending_are_dropped() {
         let document = parse("# why \r\r\na.ex:1 a1b2c3d4e5f6 r\r\r\n# end\t\r\r\r\n");
         assert_eq!(
-            document.entries,
+            unlined(&document),
             [commented(&["# why "], "a.ex", (1, 1), "r")]
         );
         assert_eq!(document.trailing_comments, ["# end\t"]);
@@ -889,9 +920,10 @@ mod round_trip {
                 document.entries.len(),
                 "body {body:?}"
             );
-            for entry in &document.entries {
+            let reparsed_entries = unlined(&reparsed);
+            for entry in unlined(&document) {
                 assert!(
-                    reparsed.entries.contains(entry),
+                    reparsed_entries.contains(&entry),
                     "body {body:?} lost {entry:?}"
                 );
             }
@@ -911,5 +943,91 @@ mod round_trip {
     fn normalized_file_is_written_unchanged() {
         let text = "+++\nversion = 1\nformat = \"lcov\"\n+++\n\n# why\na.ex:1 a1b2c3d4e5f6 r\na.ex:2-3 a1b2c3d4e5f6 r\n\n# about b\nb.ex:1 a1b2c3d4e5f6 r\n\n# end\n";
         assert_eq!(format_document(&parse_text(text)), text);
+    }
+}
+
+mod entry_lines {
+    use super::*;
+
+    #[test]
+    fn first_entry_follows_the_frontmatter() {
+        assert_eq!(entry_lines("a.ex:1 a1b2c3d4e5f6 r\n"), [Some(4)]);
+    }
+
+    #[test]
+    fn entries_are_numbered_by_their_line_in_the_file() {
+        assert_eq!(
+            entry_lines("a.ex:1 a1b2c3d4e5f6 r\nb.ex:1 a1b2c3d4e5f6 r\nc.ex:1 a1b2c3d4e5f6 r\n"),
+            [Some(4), Some(5), Some(6)]
+        );
+    }
+
+    #[test]
+    fn blank_and_comment_lines_are_counted() {
+        assert_eq!(
+            entry_lines(
+                "\n# why\n# more\na.ex:1 a1b2c3d4e5f6 r\n\n\nb.ex:1 a1b2c3d4e5f6 r\n# end\n"
+            ),
+            [Some(7), Some(10)]
+        );
+    }
+
+    #[test]
+    fn line_of_an_entry_is_its_own_line_not_the_line_of_its_comments() {
+        assert_eq!(
+            entry_lines("# one\n# two\na.ex:1 a1b2c3d4e5f6 r\n"),
+            [Some(6)]
+        );
+    }
+
+    #[test]
+    fn lines_of_a_longer_frontmatter_are_counted() {
+        let document = parse_text(
+            "+++\nversion = 1\nformat = \"lcov\"\n# note\n\nreport = \"lcov.info\"\n+++\na.ex:1 a1b2c3d4e5f6 r\n",
+        );
+        assert_eq!(document.entries[0].line, Some(8));
+    }
+
+    #[test]
+    fn crlf_lines_are_counted_once() {
+        let document = parse_text(
+            "+++\r\nversion = 1\r\n+++\r\n\r\na.ex:1 a1b2c3d4e5f6 r\r\nb.ex:1 a1b2c3d4e5f6 r\r\n",
+        );
+        assert_eq!(
+            document.entries.iter().map(|e| e.line).collect::<Vec<_>>(),
+            [Some(5), Some(6)]
+        );
+    }
+
+    #[test]
+    fn leading_bom_does_not_shift_the_lines() {
+        let document = parse_text("\u{feff}+++\nversion = 1\n+++\na.ex:1 a1b2c3d4e5f6 r\n");
+        assert_eq!(document.entries[0].line, Some(4));
+    }
+
+    #[test]
+    fn last_entry_without_newline() {
+        assert_eq!(
+            entry_lines("a.ex:1 a1b2c3d4e5f6 r\nb.ex:1 a1b2c3d4e5f6 r"),
+            [Some(4), Some(5)]
+        );
+    }
+
+    #[test]
+    fn entries_keep_their_line_when_the_file_is_not_sorted() {
+        assert_eq!(
+            entry_lines("z.ex:9 a1b2c3d4e5f6 r\na.ex:1 a1b2c3d4e5f6 r\n"),
+            [Some(4), Some(5)]
+        );
+    }
+
+    #[test]
+    fn line_numbers_are_not_written() {
+        let document = parse("b.ex:1 a1b2c3d4e5f6 r\na.ex:1 a1b2c3d4e5f6 r\n");
+        let written = format_document(&document);
+        assert_eq!(
+            written,
+            "+++\nversion = 1\n+++\n\na.ex:1 a1b2c3d4e5f6 r\nb.ex:1 a1b2c3d4e5f6 r\n"
+        );
     }
 }

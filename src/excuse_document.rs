@@ -7,6 +7,7 @@ use crate::excuse_frontmatter::{
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct CommentedEntry {
+    pub(crate) line: Option<u32>,
     pub(crate) comments: Vec<String>,
     pub(crate) entry: Entry,
 }
@@ -50,6 +51,7 @@ pub(crate) fn parse_document(bytes: &[u8]) -> Result<Document, DocumentError> {
             Ok(Line::Blank) => {}
             Ok(Line::Comment(comment)) => comments.push(comment),
             Ok(Line::Entry(entry)) => entries.push(CommentedEntry {
+                line: Some(line_no),
                 comments: std::mem::take(&mut comments),
                 entry,
             }),

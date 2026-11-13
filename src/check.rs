@@ -1,0 +1,239 @@
+use crate::coverage_comparison::{self, CoverageProblem, ExcusedRange};
+use crate::coverage_report::load_coverage;
+use crate::entry_checks::{self, EntryProblem};
+use crate::error::Error;
+use crate::excuse_document::{CommentedEntry, parse_document};
+use crate::excuse_formatter::format_path;
+use crate::exit_codes::Status;
+use crate::paths::{self, DiscoveryError};
+use crate::warning::Warning;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CheckOptions {
+    pub cwd: String,
+    pub file: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CheckResponse {
+    pub status: Status,
+    pub excuse_file: String,
+    pub report: String,
+    pub lines: LineCounts,
+    pub entry_problems: Vec<EntryProblemReport>,
+    pub coverage_problems: Vec<CoverageProblemReport>,
+    pub max_entry_problems_shown: u32,
+    pub max_coverage_problems_shown: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LineCounts {
+    pub covered: usize,
+    pub excused: usize,
+    pub unexcused: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EntryRef {
+    pub line: u32,
+    pub range: String,
+    pub path: String,
+    pub start: u32,
+    pub end: u32,
+    pub hash: String,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OtherEntry {
+    pub line: u32,
+    pub range: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EntryProblemReport {
+    OutsideRoot { entry: EntryRef },
+    MissingFile { entry: EntryRef },
+    NotAFile { entry: EntryRef },
+    PastEndOfFile { entry: EntryRef, file_lines: u32 },
+    Stale { entry: EntryRef },
+    Overlap { entry: EntryRef, other: OtherEntry },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CoverageProblemReport {
+    Uncovered {
+        range: String,
+        path: String,
+        start: u32,
+        end: u32,
+    },
+    ExcusedCovered {
+        entry: EntryRef,
+        covered: Vec<u32>,
+    },
+    NothingToExcuse {
+        entry: EntryRef,
+    },
+}
+
+pub fn check(
+    options: &CheckOptions,
+    warn: &mut dyn FnMut(Warning),
+) -> Result<CheckResponse, Error> {
+    let excuse_path = locate_excuse_file(options)?;
+    let root = paths::parent_dir(&excuse_path).to_string();
+    let cwd = options.cwd.as_str();
+
+    let bytes = std::fs::read(&excuse_path).map_err(|source| {
+        if source.kind() == std::io::ErrorKind::NotFound {
+            Error::ExcuseFileMissing {
+                path: excuse_path.clone(),
+            }
+        } else {
+            Error::ExcuseFileUnreadable {
+                path: excuse_path.clone(),
+                source,
+            }
+        }
+    })?;
+    let document = parse_document(&bytes).map_err(|source| Error::ExcuseFileInvalid {
+        path: excuse_path.clone(),
+        source,
+    })?;
+
+    for key in &document.frontmatter.unknown_keys {
+        warn(Warning::UnknownFrontmatterKey { key: key.clone() });
+    }
+
+    let config = &document.frontmatter.config;
+    let coverage = load_coverage(&root, config)?;
+    let report_path = paths::resolve(&root, config.report.as_deref().unwrap_or_default());
+
+    let entries: Vec<_> = document
+        .entries
+        .iter()
+        .map(|commented| commented.entry.clone())
+        .collect();
+    let checks = entry_checks::check_entries(&root, &entries)?;
+
+    let excused: Vec<ExcusedRange> = checks
+        .sound
+        .iter()
+        .map(|&index| ExcusedRange {
+            entry: index,
+            path: checks.paths[index].clone(),
+            range: entries[index].range(),
+        })
+        .collect();
+    let comparison = coverage_comparison::compare(&coverage, &excused);
+
+    let entry_ref =
+        |index: usize| make_entry_ref(cwd, &document.entries[index], &checks.paths[index]);
+
+    let entry_problems: Vec<EntryProblemReport> = checks
+        .problems
+        .iter()
+        .map(|problem| match *problem {
+            EntryProblem::OutsideRoot { entry } => EntryProblemReport::OutsideRoot {
+                entry: entry_ref(entry),
+            },
+            EntryProblem::MissingFile { entry } => EntryProblemReport::MissingFile {
+                entry: entry_ref(entry),
+            },
+            EntryProblem::NotAFile { entry } => EntryProblemReport::NotAFile {
+                entry: entry_ref(entry),
+            },
+            EntryProblem::PastEndOfFile { entry, file_lines } => {
+                EntryProblemReport::PastEndOfFile {
+                    entry: entry_ref(entry),
+                    file_lines,
+                }
+            }
+            EntryProblem::Stale { entry } => EntryProblemReport::Stale {
+                entry: entry_ref(entry),
+            },
+            EntryProblem::Overlap { first, second } => {
+                let other = entry_ref(second);
+                EntryProblemReport::Overlap {
+                    entry: entry_ref(first),
+                    other: OtherEntry {
+                        line: other.line,
+                        range: other.range,
+                    },
+                }
+            }
+        })
+        .collect();
+
+    let coverage_problems: Vec<CoverageProblemReport> = comparison
+        .problems
+        .iter()
+        .map(|problem| match problem {
+            CoverageProblem::Uncovered { path, range } => {
+                let path = paths::relative(cwd, path);
+                CoverageProblemReport::Uncovered {
+                    range: format_path(&path, *range),
+                    path,
+                    start: range.0,
+                    end: range.1,
+                }
+            }
+            CoverageProblem::ExcusedCovered { entry, covered } => {
+                CoverageProblemReport::ExcusedCovered {
+                    entry: entry_ref(*entry),
+                    covered: covered.clone(),
+                }
+            }
+            CoverageProblem::NothingToExcuse { entry } => CoverageProblemReport::NothingToExcuse {
+                entry: entry_ref(*entry),
+            },
+        })
+        .collect();
+
+    let status = if entry_problems.is_empty() && coverage_problems.is_empty() {
+        Status::Ok
+    } else {
+        Status::ProblemsFound
+    };
+
+    Ok(CheckResponse {
+        status,
+        excuse_file: paths::relative(cwd, &excuse_path),
+        report: paths::relative(cwd, &report_path),
+        lines: LineCounts {
+            covered: comparison.covered,
+            excused: comparison.excused,
+            unexcused: comparison.unexcused,
+        },
+        entry_problems,
+        coverage_problems,
+        max_entry_problems_shown: config.max_entry_problems_shown,
+        max_coverage_problems_shown: config.max_coverage_problems_shown,
+    })
+}
+
+fn locate_excuse_file(options: &CheckOptions) -> Result<String, DiscoveryError> {
+    match &options.file {
+        Some(file) => Ok(paths::resolve(&options.cwd, file)),
+        None => paths::find_excuse_file(&options.cwd),
+    }
+}
+
+fn make_entry_ref(cwd: &str, commented: &CommentedEntry, resolved: &str) -> EntryRef {
+    let entry = &commented.entry;
+    let path = paths::relative(cwd, resolved);
+    let (start, end) = entry.range();
+    EntryRef {
+        line: commented.line.unwrap_or_default(),
+        range: format_path(&path, (start, end)),
+        path,
+        start,
+        end,
+        hash: entry.hash().to_string(),
+        reason: entry.reason().to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests;

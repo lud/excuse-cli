@@ -1,0 +1,807 @@
+use super::CoverageProblemReport::{ExcusedCovered, NothingToExcuse, Uncovered};
+use super::*;
+use crate::coverage_report::ReportError;
+use crate::entry_checks::EntryCheckError;
+use crate::excuse_document::DocumentError;
+use crate::excuse_hasher;
+use crate::paths::DiscoveryError;
+use crate::test_support::{Locked, TestDir};
+
+// Hashes of known blocks, established in the hasher tests.
+const A: &str = "e6c632b61e96"; // the line `a`
+const A_B: &str = "c60f8ba575c1"; // the lines `a` and `b`
+const OTHER: &str = "0123456789ab"; // matches none of the blocks used here
+
+// The frontmatter of the test projects takes the first five lines of the excuse
+// file, so its first body line is line 6.
+const FRONTMATTER: &str =
+    "+++\nversion = 1\nformat = \"lcov\"\nreport = \"cover/lcov.info\"\n+++\n";
+
+// `lib/a.ex`: line 1 covered, lines 2 and 3 (`a`, `b`) uncovered, line 4 covered.
+const SOURCE: &str = "x\na\nb\ny\n";
+const REPORT: &str = "SF:lib/a.ex\nDA:1,1\nDA:2,0\nDA:3,0\nDA:4,1\nend_of_record\n";
+
+fn project(excuses: &str) -> TestDir {
+    let tmp = TestDir::new();
+    tmp.file("proj/lib/a.ex", SOURCE);
+    tmp.file("proj/cover/lcov.info", REPORT);
+    tmp.file("proj/test-excuses.txt", format!("{FRONTMATTER}{excuses}"));
+    tmp
+}
+
+fn options(cwd: &str) -> CheckOptions {
+    CheckOptions {
+        cwd: cwd.to_string(),
+        file: None,
+    }
+}
+
+fn run_with(options: &CheckOptions) -> (Result<CheckResponse, Error>, Vec<Warning>) {
+    let mut warnings = Vec::new();
+    let result = check(options, &mut |warning| warnings.push(warning));
+    (result, warnings)
+}
+
+fn run(cwd: &str) -> CheckResponse {
+    match run_with(&options(cwd)).0 {
+        Ok(response) => response,
+        Err(err) => panic!("check failed: {err:?}"),
+    }
+}
+
+fn error(options: &CheckOptions) -> Error {
+    match run_with(options).0 {
+        Err(err) => err,
+        Ok(response) => panic!("expected an error, got {response:?}"),
+    }
+}
+
+fn entry_ref(line: u32, range: &str, path: &str, lines: (u32, u32), hash: &str) -> EntryRef {
+    EntryRef {
+        line,
+        range: range.to_string(),
+        path: path.to_string(),
+        start: lines.0,
+        end: lines.1,
+        hash: hash.to_string(),
+        reason: "a reason".to_string(),
+    }
+}
+
+fn uncovered(range: &str, path: &str, lines: (u32, u32)) -> CoverageProblemReport {
+    Uncovered {
+        range: range.to_string(),
+        path: path.to_string(),
+        start: lines.0,
+        end: lines.1,
+    }
+}
+
+fn hash_of(content: &str, range: (u32, u32)) -> String {
+    excuse_hasher::from_bytes(content.as_bytes())
+        .hash_range(range)
+        .expect("hashing a range of the test content")
+}
+
+mod without_problems {
+    use super::*;
+
+    #[test]
+    fn every_uncovered_line_is_excused() {
+        let tmp = project(&format!("lib/a.ex:2-3 {A_B} a reason\n"));
+        let response = run(&tmp.path("proj"));
+        assert_eq!(
+            response,
+            CheckResponse {
+                status: Status::Ok,
+                excuse_file: "test-excuses.txt".to_string(),
+                report: "cover/lcov.info".to_string(),
+                lines: LineCounts {
+                    covered: 2,
+                    excused: 2,
+                    unexcused: 0,
+                },
+                entry_problems: vec![],
+                coverage_problems: vec![],
+                max_entry_problems_shown: 5,
+                max_coverage_problems_shown: 100,
+            }
+        );
+    }
+
+    #[test]
+    fn fully_covered_project_without_entries() {
+        let tmp = TestDir::new();
+        tmp.file("proj/lib/a.ex", "x\ny\n");
+        tmp.file(
+            "proj/cover/lcov.info",
+            "SF:lib/a.ex\nDA:1,1\nDA:2,5\nend_of_record\n",
+        );
+        tmp.file("proj/test-excuses.txt", FRONTMATTER);
+        let response = run(&tmp.path("proj"));
+        assert_eq!(response.status, Status::Ok);
+        assert_eq!(
+            response.lines,
+            LineCounts {
+                covered: 2,
+                excused: 0,
+                unexcused: 0
+            }
+        );
+        assert_eq!(response.entry_problems, vec![]);
+        assert_eq!(response.coverage_problems, vec![]);
+    }
+
+    #[test]
+    fn single_line_entries() {
+        let tmp = project(&format!(
+            "lib/a.ex:2 {A} a reason\nlib/a.ex:3 {} a reason\n",
+            hash_of(SOURCE, (3, 3))
+        ));
+        let response = run(&tmp.path("proj"));
+        assert_eq!(response.status, Status::Ok);
+        assert_eq!(response.lines.excused, 2);
+    }
+
+    #[test]
+    fn limits_come_from_the_frontmatter() {
+        let tmp = TestDir::new();
+        tmp.file("proj/lib/a.ex", "x\n");
+        tmp.file("proj/lcov.info", "SF:lib/a.ex\nDA:1,1\nend_of_record\n");
+        tmp.file(
+            "proj/test-excuses.txt",
+            "+++\nversion = 1\nformat = \"lcov\"\nreport = \"lcov.info\"\nmax_entry_problems_shown = 2\nmax_coverage_problems_shown = 0\n+++\n",
+        );
+        let response = run(&tmp.path("proj"));
+        assert_eq!(response.max_entry_problems_shown, 2);
+        assert_eq!(response.max_coverage_problems_shown, 0);
+        assert_eq!(response.report, "lcov.info");
+    }
+
+    #[test]
+    fn check_does_not_write_the_excuse_file() {
+        let excuses =
+            format!("\n\n# unsorted, with   spacing\nlib/a.ex:2-3   {A_B}   a reason  \n");
+        let tmp = project(&excuses);
+        let file = tmp.path("proj/test-excuses.txt");
+        let before = std::fs::read(&file).expect("reading the excuse file");
+        run(&tmp.path("proj"));
+        let after = std::fs::read(&file).expect("reading the excuse file");
+        assert_eq!(before, after);
+    }
+}
+
+mod paths_in_the_response {
+    use super::*;
+
+    #[test]
+    fn paths_are_relative_to_the_current_directory() {
+        let tmp = project("");
+        let response = run(&tmp.path("proj/lib"));
+        assert_eq!(response.excuse_file, "../test-excuses.txt");
+        assert_eq!(response.report, "../cover/lcov.info");
+        assert_eq!(
+            response.coverage_problems,
+            vec![uncovered("a.ex:2-3", "a.ex", (2, 3))]
+        );
+    }
+
+    #[test]
+    fn excuse_file_is_found_from_a_deeper_directory() {
+        let tmp = project("");
+        let cwd = tmp.dir("proj/lib/deep/er");
+        let response = run(&cwd);
+        assert_eq!(response.excuse_file, "../../../test-excuses.txt");
+        assert_eq!(
+            response.coverage_problems,
+            vec![uncovered("../../a.ex:2-3", "../../a.ex", (2, 3))]
+        );
+    }
+
+    #[test]
+    fn entries_are_reported_relative_to_the_current_directory() {
+        let tmp = project(&format!("lib/a.ex:2-3 {OTHER} a reason\n"));
+        let response = run(&tmp.path("proj/lib"));
+        assert_eq!(
+            response.entry_problems,
+            vec![EntryProblemReport::Stale {
+                entry: entry_ref(6, "a.ex:2-3", "a.ex", (2, 3), OTHER)
+            }]
+        );
+    }
+
+    #[test]
+    fn file_option_replaces_the_discovery() {
+        let tmp = project("");
+        tmp.file(
+            "proj/lib/custom.txt",
+            "+++\nversion = 1\nformat = \"lcov\"\nreport = \"../cover/lib.info\"\n+++\n",
+        );
+        tmp.file(
+            "proj/cover/lib.info",
+            "SF:a.ex\nDA:1,1\nDA:2,0\nend_of_record\n",
+        );
+        let options = CheckOptions {
+            cwd: tmp.path("proj"),
+            file: Some("lib/custom.txt".to_string()),
+        };
+        let response = run_with(&options).0.expect("check with a file option");
+        assert_eq!(response.excuse_file, "lib/custom.txt");
+        assert_eq!(response.report, "cover/lib.info");
+        assert_eq!(
+            response.coverage_problems,
+            vec![uncovered("lib/a.ex:2", "lib/a.ex", (2, 2))]
+        );
+    }
+
+    #[test]
+    fn file_option_is_relative_to_the_current_directory() {
+        let tmp = project("");
+        let options = CheckOptions {
+            cwd: tmp.path(""),
+            file: Some("proj/test-excuses.txt".to_string()),
+        };
+        let response = run_with(&options).0.expect("check with a file option");
+        assert_eq!(response.excuse_file, "proj/test-excuses.txt");
+        assert_eq!(response.report, "proj/cover/lcov.info");
+        assert_eq!(
+            response.coverage_problems,
+            vec![uncovered("proj/lib/a.ex:2-3", "proj/lib/a.ex", (2, 3))]
+        );
+    }
+
+    #[test]
+    fn file_option_may_be_absolute() {
+        let tmp = project("");
+        let options = CheckOptions {
+            cwd: tmp.dir("elsewhere"),
+            file: Some(tmp.path("proj/test-excuses.txt")),
+        };
+        let response = run_with(&options).0.expect("check with a file option");
+        assert_eq!(response.excuse_file, "../proj/test-excuses.txt");
+        assert_eq!(
+            response.coverage_problems,
+            vec![uncovered(
+                "../proj/lib/a.ex:2-3",
+                "../proj/lib/a.ex",
+                (2, 3)
+            )]
+        );
+    }
+
+    #[test]
+    fn single_line_ranges_are_written_with_one_number() {
+        let tmp = project(&format!(
+            "lib/a.ex:3 {} a reason\n",
+            hash_of(SOURCE, (3, 3))
+        ));
+        let response = run(&tmp.path("proj"));
+        assert_eq!(
+            response.coverage_problems,
+            vec![uncovered("lib/a.ex:2", "lib/a.ex", (2, 2))]
+        );
+    }
+
+    #[test]
+    fn range_is_quoted_when_its_path_needs_it() {
+        let tmp = TestDir::new();
+        tmp.file("proj/docs/my file.ex", "x\na\n");
+        tmp.file(
+            "proj/cover/lcov.info",
+            "SF:docs/my file.ex\nDA:1,0\nDA:2,1\nend_of_record\n",
+        );
+        tmp.file(
+            "proj/test-excuses.txt",
+            format!("{FRONTMATTER}\"docs/my file.ex\":2 {A} a reason\n"),
+        );
+        let response = run(&tmp.path("proj"));
+        assert_eq!(
+            response.coverage_problems,
+            vec![
+                uncovered("\"docs/my file.ex\":1", "docs/my file.ex", (1, 1)),
+                ExcusedCovered {
+                    entry: entry_ref(6, "\"docs/my file.ex\":2", "docs/my file.ex", (2, 2), A),
+                    covered: vec![2],
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn entry_paths_are_reported_resolved() {
+        let tmp = project(&format!("./lib/../lib//a.ex:2-3 {OTHER} a reason\n"));
+        let response = run(&tmp.path("proj"));
+        assert_eq!(
+            response.entry_problems,
+            vec![EntryProblemReport::Stale {
+                entry: entry_ref(6, "lib/a.ex:2-3", "lib/a.ex", (2, 3), OTHER)
+            }]
+        );
+    }
+}
+
+mod entry_problems {
+    use super::*;
+
+    #[test]
+    fn stale_entry_excuses_nothing() {
+        let tmp = project(&format!("lib/a.ex:2-3 {OTHER} a reason\n"));
+        let response = run(&tmp.path("proj"));
+        assert_eq!(response.status, Status::ProblemsFound);
+        assert_eq!(
+            response.entry_problems,
+            vec![EntryProblemReport::Stale {
+                entry: entry_ref(6, "lib/a.ex:2-3", "lib/a.ex", (2, 3), OTHER)
+            }]
+        );
+        assert_eq!(
+            response.coverage_problems,
+            vec![uncovered("lib/a.ex:2-3", "lib/a.ex", (2, 3))]
+        );
+        assert_eq!(
+            response.lines,
+            LineCounts {
+                covered: 2,
+                excused: 0,
+                unexcused: 2
+            }
+        );
+    }
+
+    #[test]
+    fn entry_past_the_end_of_its_file() {
+        let tmp = project(&format!("lib/a.ex:3-9 {A_B} a reason\n"));
+        let response = run(&tmp.path("proj"));
+        assert_eq!(
+            response.entry_problems,
+            vec![EntryProblemReport::PastEndOfFile {
+                entry: entry_ref(6, "lib/a.ex:3-9", "lib/a.ex", (3, 9), A_B),
+                file_lines: 4,
+            }]
+        );
+        assert_eq!(
+            response.coverage_problems,
+            vec![uncovered("lib/a.ex:2-3", "lib/a.ex", (2, 3))]
+        );
+    }
+
+    #[test]
+    fn entry_on_a_missing_file() {
+        let tmp = project(&format!("lib/gone.ex:1 {A} a reason\n"));
+        let response = run(&tmp.path("proj"));
+        assert_eq!(
+            response.entry_problems,
+            vec![EntryProblemReport::MissingFile {
+                entry: entry_ref(6, "lib/gone.ex:1", "lib/gone.ex", (1, 1), A)
+            }]
+        );
+    }
+
+    #[test]
+    fn entry_on_a_directory() {
+        let tmp = project(&format!("lib:1 {A} a reason\n"));
+        let response = run(&tmp.path("proj"));
+        assert_eq!(
+            response.entry_problems,
+            vec![EntryProblemReport::NotAFile {
+                entry: entry_ref(6, "lib:1", "lib", (1, 1), A)
+            }]
+        );
+    }
+
+    #[test]
+    fn entry_outside_the_directory_of_the_excuse_file() {
+        let tmp = project(&format!("../other/a.ex:1 {A} a reason\n"));
+        tmp.file("other/a.ex", "a\n");
+        let response = run(&tmp.path("proj"));
+        assert_eq!(
+            response.entry_problems,
+            vec![EntryProblemReport::OutsideRoot {
+                entry: entry_ref(6, "../other/a.ex:1", "../other/a.ex", (1, 1), A)
+            }]
+        );
+    }
+
+    #[test]
+    fn overlapping_entries_name_the_other_by_its_line_and_range() {
+        let tmp = project(&format!(
+            "lib/a.ex:2-3 {A_B} a reason\n# again\nlib/a.ex:2 {A} a reason\n"
+        ));
+        let response = run(&tmp.path("proj"));
+        assert_eq!(response.status, Status::ProblemsFound);
+        assert_eq!(
+            response.entry_problems,
+            vec![EntryProblemReport::Overlap {
+                entry: entry_ref(6, "lib/a.ex:2-3", "lib/a.ex", (2, 3), A_B),
+                other: OtherEntry {
+                    line: 8,
+                    range: "lib/a.ex:2".to_string(),
+                },
+            }]
+        );
+        assert_eq!(response.coverage_problems, vec![]);
+        assert_eq!(response.lines.excused, 2);
+    }
+
+    #[test]
+    fn entry_lines_count_blank_and_comment_lines() {
+        let tmp = project(&format!(
+            "\n# first\n\nlib/a.ex:2 {OTHER} a reason\n\n# second\n# more\nlib/a.ex:3 {OTHER} a reason\n"
+        ));
+        let response = run(&tmp.path("proj"));
+        assert_eq!(
+            response.entry_problems,
+            vec![
+                EntryProblemReport::Stale {
+                    entry: entry_ref(9, "lib/a.ex:2", "lib/a.ex", (2, 2), OTHER)
+                },
+                EntryProblemReport::Stale {
+                    entry: entry_ref(13, "lib/a.ex:3", "lib/a.ex", (3, 3), OTHER)
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn reason_and_hash_are_reported_as_written() {
+        let tmp = project(&format!(
+            "lib/a.ex:2-3 {OTHER} Defensive clause, never reached: see #12\n"
+        ));
+        let response = run(&tmp.path("proj"));
+        match &response.entry_problems[..] {
+            [EntryProblemReport::Stale { entry }] => {
+                assert_eq!(entry.reason, "Defensive clause, never reached: see #12");
+                assert_eq!(entry.hash, OTHER);
+            }
+            other => panic!("expected one stale entry, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn problems_keep_the_order_of_the_entries() {
+        let tmp = project(&format!(
+            "lib/gone.ex:1 {A} a reason\nlib/a.ex:2 {OTHER} a reason\nlib:1 {A} a reason\n"
+        ));
+        let response = run(&tmp.path("proj"));
+        assert_eq!(
+            response.entry_problems,
+            vec![
+                EntryProblemReport::MissingFile {
+                    entry: entry_ref(6, "lib/gone.ex:1", "lib/gone.ex", (1, 1), A)
+                },
+                EntryProblemReport::Stale {
+                    entry: entry_ref(7, "lib/a.ex:2", "lib/a.ex", (2, 2), OTHER)
+                },
+                EntryProblemReport::NotAFile {
+                    entry: entry_ref(8, "lib:1", "lib", (1, 1), A)
+                },
+            ]
+        );
+    }
+}
+
+mod coverage_problems {
+    use super::*;
+
+    #[test]
+    fn uncovered_block_without_entry() {
+        let tmp = project("");
+        let response = run(&tmp.path("proj"));
+        assert_eq!(response.status, Status::ProblemsFound);
+        assert_eq!(response.entry_problems, vec![]);
+        assert_eq!(
+            response.coverage_problems,
+            vec![uncovered("lib/a.ex:2-3", "lib/a.ex", (2, 3))]
+        );
+        assert_eq!(
+            response.lines,
+            LineCounts {
+                covered: 2,
+                excused: 0,
+                unexcused: 2
+            }
+        );
+    }
+
+    #[test]
+    fn entry_holding_a_covered_line() {
+        let tmp = project(&format!(
+            "lib/a.ex:1-3 {} a reason\n",
+            hash_of(SOURCE, (1, 3))
+        ));
+        let response = run(&tmp.path("proj"));
+        assert_eq!(response.status, Status::ProblemsFound);
+        assert_eq!(
+            response.coverage_problems,
+            vec![ExcusedCovered {
+                entry: entry_ref(
+                    6,
+                    "lib/a.ex:1-3",
+                    "lib/a.ex",
+                    (1, 3),
+                    &hash_of(SOURCE, (1, 3))
+                ),
+                covered: vec![1],
+            }]
+        );
+        assert_eq!(response.lines.excused, 2);
+    }
+
+    #[test]
+    fn entry_with_nothing_to_excuse() {
+        let tmp = project(&format!(
+            "lib/a.ex:2-3 {A_B} a reason\nlib/b.ex:1 {A} a reason\n"
+        ));
+        tmp.file("proj/lib/b.ex", "a\n");
+        let response = run(&tmp.path("proj"));
+        assert_eq!(response.entry_problems, vec![]);
+        assert_eq!(
+            response.coverage_problems,
+            vec![NothingToExcuse {
+                entry: entry_ref(7, "lib/b.ex:1", "lib/b.ex", (1, 1), A)
+            }]
+        );
+    }
+
+    #[test]
+    fn coverage_problems_name_the_right_entry_when_others_are_set_aside() {
+        let tmp = project(&format!(
+            "lib/gone.ex:1 {A} a reason\nlib/a.ex:2 {OTHER} a reason\nlib/a.ex:3-4 {} a reason\n",
+            hash_of(SOURCE, (3, 4))
+        ));
+        let response = run(&tmp.path("proj"));
+        assert_eq!(
+            response.coverage_problems,
+            vec![
+                uncovered("lib/a.ex:2", "lib/a.ex", (2, 2)),
+                ExcusedCovered {
+                    entry: entry_ref(
+                        8,
+                        "lib/a.ex:3-4",
+                        "lib/a.ex",
+                        (3, 4),
+                        &hash_of(SOURCE, (3, 4))
+                    ),
+                    covered: vec![4],
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn files_of_the_report_outside_the_directory_are_ignored() {
+        let tmp = TestDir::new();
+        tmp.file("proj/lib/a.ex", "x\n");
+        tmp.file("deps/x.ex", "x\n");
+        tmp.file(
+            "proj/cover/lcov.info",
+            "SF:../deps/x.ex\nDA:1,0\nend_of_record\nSF:lib/a.ex\nDA:1,1\nend_of_record\n",
+        );
+        tmp.file("proj/test-excuses.txt", FRONTMATTER);
+        let response = run(&tmp.path("proj"));
+        assert_eq!(response.status, Status::Ok);
+        assert_eq!(
+            response.lines,
+            LineCounts {
+                covered: 1,
+                excused: 0,
+                unexcused: 0
+            }
+        );
+    }
+}
+
+mod warnings {
+    use super::*;
+
+    fn project_with_frontmatter(frontmatter: &str) -> TestDir {
+        let tmp = TestDir::new();
+        tmp.file("proj/lib/a.ex", "x\n");
+        tmp.file("proj/lcov.info", "SF:lib/a.ex\nDA:1,1\nend_of_record\n");
+        tmp.file("proj/test-excuses.txt", frontmatter);
+        tmp
+    }
+
+    fn unknown(key: &str) -> Warning {
+        Warning::UnknownFrontmatterKey {
+            key: key.to_string(),
+        }
+    }
+
+    #[test]
+    fn no_warning_for_known_keys() {
+        let tmp = project_with_frontmatter(
+            "+++\nversion = 1\nformat = \"lcov\"\nreport = \"lcov.info\"\nmax_entry_problems_shown = 3\n+++\n",
+        );
+        let (result, warnings) = run_with(&options(&tmp.path("proj")));
+        assert!(result.is_ok());
+        assert_eq!(warnings, vec![]);
+    }
+
+    #[test]
+    fn unknown_keys_are_warned_in_file_order() {
+        let tmp = project_with_frontmatter(
+            "+++\nzeta = 1\nversion = 1\nformat = \"lcov\"\nalpha = \"x\"\nreport = \"lcov.info\"\n+++\n",
+        );
+        let (result, warnings) = run_with(&options(&tmp.path("proj")));
+        assert_eq!(result.expect("check").status, Status::Ok);
+        assert_eq!(warnings, vec![unknown("zeta"), unknown("alpha")]);
+    }
+
+    #[test]
+    fn warnings_are_sent_before_a_report_error() {
+        let tmp = project_with_frontmatter("+++\nversion = 1\ncolour = true\n+++\n");
+        let (result, warnings) = run_with(&options(&tmp.path("proj")));
+        assert!(matches!(
+            result,
+            Err(Error::Report(ReportError::NotConfigured { .. }))
+        ));
+        assert_eq!(warnings, vec![unknown("colour")]);
+    }
+
+    #[test]
+    fn warning_message_names_the_key() {
+        assert_eq!(
+            unknown("colour").to_string(),
+            "unknown key `colour` in the frontmatter of the excuse file"
+        );
+    }
+}
+
+mod errors {
+    use super::*;
+
+    #[test]
+    fn no_excuse_file_above_the_current_directory() {
+        let tmp = TestDir::new();
+        let cwd = tmp.dir("proj/lib");
+        match error(&options(&cwd)) {
+            Error::Discovery(DiscoveryError::NotFound { start }) => assert_eq!(start, cwd),
+            other => panic!("expected no excuse file, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn file_option_naming_a_missing_file() {
+        let tmp = project("");
+        let options = CheckOptions {
+            cwd: tmp.path("proj/lib"),
+            file: Some("custom.txt".to_string()),
+        };
+        match error(&options) {
+            Error::ExcuseFileMissing { path } => assert_eq!(path, tmp.path("proj/lib/custom.txt")),
+            other => panic!("expected a missing excuse file, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn file_option_naming_a_directory() {
+        let tmp = project("");
+        let options = CheckOptions {
+            cwd: tmp.path("proj"),
+            file: Some("lib".to_string()),
+        };
+        match error(&options) {
+            Error::ExcuseFileUnreadable { path, .. } => assert_eq!(path, tmp.path("proj/lib")),
+            other => panic!("expected an unreadable excuse file, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn excuse_file_that_cannot_be_read() {
+        let tmp = project("");
+        let file = tmp.path("proj/test-excuses.txt");
+        let _locked = Locked::new(&file);
+        let result = run_with(&options(&tmp.path("proj"))).0;
+        if std::fs::read(&file).is_ok() {
+            // Running with privileges that ignore permissions: nothing to check.
+            return;
+        }
+        match result {
+            Err(Error::ExcuseFileUnreadable { path, source }) => {
+                assert_eq!(path, file);
+                assert_eq!(source.kind(), std::io::ErrorKind::PermissionDenied);
+            }
+            other => panic!("expected an unreadable excuse file, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn invalid_excuse_file() {
+        let tmp = project("lib/a.ex:2-3 nothash a reason\nlib/a.ex:0 a1b2c3d4e5f6 r\n");
+        match error(&options(&tmp.path("proj/lib"))) {
+            Error::ExcuseFileInvalid { path, source } => {
+                assert_eq!(path, tmp.path("proj/test-excuses.txt"));
+                match source {
+                    DocumentError::InvalidLines(lines) => {
+                        let numbers: Vec<u32> = lines.iter().map(|line| line.line).collect();
+                        assert_eq!(numbers, vec![6, 7]);
+                    }
+                    other => panic!("expected invalid lines, got {other:?}"),
+                }
+            }
+            other => panic!("expected an invalid excuse file, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn excuse_file_that_is_not_utf8() {
+        let tmp = project("");
+        tmp.file("proj/test-excuses.txt", b"+++\nversion = 1\n+++\n\xff\n");
+        match error(&options(&tmp.path("proj"))) {
+            Error::ExcuseFileInvalid {
+                source: DocumentError::NotUtf8,
+                ..
+            } => {}
+            other => panic!("expected an invalid excuse file, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn invalid_excuse_file_is_reported_before_the_report() {
+        let tmp = TestDir::new();
+        tmp.file(
+            "proj/test-excuses.txt",
+            "+++\nversion = 1\n+++\nnot an entry\n",
+        );
+        assert!(matches!(
+            error(&options(&tmp.path("proj"))),
+            Error::ExcuseFileInvalid { .. }
+        ));
+    }
+
+    #[test]
+    fn report_not_configured() {
+        let tmp = TestDir::new();
+        tmp.file("proj/test-excuses.txt", "+++\nversion = 1\n+++\n");
+        match error(&options(&tmp.path("proj"))) {
+            Error::Report(ReportError::NotConfigured {
+                missing_format,
+                missing_report,
+            }) => assert_eq!((missing_format, missing_report), (true, true)),
+            other => panic!("expected a configuration error, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn report_not_found() {
+        let tmp = project("");
+        std::fs::remove_file(tmp.path("proj/cover/lcov.info")).expect("removing the report");
+        match error(&options(&tmp.path("proj/lib"))) {
+            Error::Report(ReportError::NotFound { path }) => {
+                assert_eq!(path, tmp.path("proj/cover/lcov.info"))
+            }
+            other => panic!("expected a missing report, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn report_error_is_reported_before_the_entries_are_checked() {
+        let tmp = project(&format!("lib/a.ex:2-3 {A_B} a reason\n"));
+        std::fs::remove_file(tmp.path("proj/cover/lcov.info")).expect("removing the report");
+        let source = tmp.path("proj/lib/a.ex");
+        let _locked = Locked::new(&source);
+        assert!(matches!(
+            error(&options(&tmp.path("proj"))),
+            Error::Report(ReportError::NotFound { .. })
+        ));
+    }
+
+    #[test]
+    fn source_of_an_entry_that_cannot_be_read() {
+        let tmp = project(&format!("lib/a.ex:2-3 {A_B} a reason\n"));
+        let source = tmp.path("proj/lib/a.ex");
+        let _locked = Locked::new(&source);
+        let result = run_with(&options(&tmp.path("proj"))).0;
+        if std::fs::read(&source).is_ok() {
+            // Running with privileges that ignore permissions: nothing to check.
+            return;
+        }
+        match result {
+            Err(Error::Source(EntryCheckError::Unreadable { path, .. })) => {
+                assert_eq!(path, source)
+            }
+            other => panic!("expected an unreadable source, got {other:?}"),
+        }
+    }
+}

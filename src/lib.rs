@@ -1,16 +1,20 @@
+pub mod check;
 pub mod coverage_comparison;
 pub mod coverage_format;
 pub mod coverage_lcov;
 pub mod coverage_model;
 pub mod coverage_report;
 pub mod entry_checks;
+pub mod error;
 pub mod excuse_document;
 pub mod excuse_entry;
 pub mod excuse_formatter;
 pub mod excuse_frontmatter;
 pub mod excuse_hasher;
 pub mod excuse_parser;
+pub mod exit_codes;
 pub mod paths;
+pub mod warning;
 
 #[cfg(test)]
 mod test_support;
@@ -23,49 +27,4 @@ pub fn use_unused_functions() {
     }
     let coverage = coverage_model::Coverage::new();
     let _ = coverage.line_state("a", 1);
-    let excused = coverage_comparison::ExcusedRange {
-        entry: 0,
-        path: String::new(),
-        range: (1, 1),
-    };
-    let comparison = coverage_comparison::compare(&coverage, &[excused]);
-    let _ = (comparison.covered, comparison.excused, comparison.unexcused);
-    for problem in comparison.problems {
-        match problem {
-            coverage_comparison::CoverageProblem::Uncovered { path, range } => {
-                let _ = (path, range);
-            }
-            coverage_comparison::CoverageProblem::ExcusedCovered { entry, covered } => {
-                let _ = (entry, covered);
-            }
-            coverage_comparison::CoverageProblem::NothingToExcuse { entry } => {
-                let _ = entry;
-            }
-        }
-    }
-    if let Ok((frontmatter, _)) = excuse_frontmatter::parse_frontmatter("+++\nversion = 1\n+++\n") {
-        let _ = coverage_report::load_coverage("/", &frontmatter.config);
-    }
-    let resolved = paths::resolve("/", paths::EXCUSE_FILE_NAME);
-    let _ = paths::relative("/", &resolved);
-    let _ = paths::find_excuse_file(paths::parent_dir(&resolved));
-    if let Ok(checks) = entry_checks::check_entries("/", &[]) {
-        let _ = (checks.paths, checks.sound);
-        for problem in checks.problems {
-            match problem {
-                entry_checks::EntryProblem::OutsideRoot { entry }
-                | entry_checks::EntryProblem::MissingFile { entry }
-                | entry_checks::EntryProblem::NotAFile { entry }
-                | entry_checks::EntryProblem::Stale { entry } => {
-                    let _ = entry;
-                }
-                entry_checks::EntryProblem::PastEndOfFile { entry, file_lines } => {
-                    let _ = (entry, file_lines);
-                }
-                entry_checks::EntryProblem::Overlap { first, second } => {
-                    let _ = (first, second);
-                }
-            }
-        }
-    }
 }
