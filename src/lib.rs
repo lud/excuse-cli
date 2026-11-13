@@ -1,4 +1,5 @@
 pub mod coverage_format;
+pub mod coverage_lcov;
 pub mod coverage_model;
 pub mod excuse_document;
 pub mod excuse_entry;
@@ -20,4 +21,9 @@ pub fn use_unused_functions() {
     let _ = coverage.is_empty();
     let _ = coverage.files();
     let _ = coverage.instrumented_lines("a");
+    if let Ok(files) = coverage_lcov::parse_lcov(b"") {
+        for file in files {
+            let _ = (file.path, file.lines);
+        }
+    }
 }

@@ -15,6 +15,12 @@ pub enum CoverageError {
     LineZero { path: String },
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ReportFile {
+    pub(crate) path: String,
+    pub(crate) lines: Vec<(u32, bool)>,
+}
+
 #[derive(Debug)]
 pub(crate) struct Coverage {
     files: BTreeMap<String, BTreeMap<u32, bool>>,
