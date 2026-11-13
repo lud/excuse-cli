@@ -1,4 +1,5 @@
 use std::fs;
+use std::os::unix::fs::PermissionsExt;
 
 // A directory of its own under the system temporary directory, removed when
 // dropped. Paths are given relative to it and returned as absolute text.
@@ -38,5 +39,22 @@ impl TestDir {
         fs::create_dir_all(parent).expect("creating the directory of a file");
         fs::write(&path, content).expect("writing a file");
         path
+    }
+}
+
+// Removes every permission from a file or a directory, and gives them back when
+// dropped. Declare it after the `TestDir` so the directory can still be removed.
+pub(crate) struct Locked(String);
+
+impl Locked {
+    pub(crate) fn new(path: &str) -> Locked {
+        fs::set_permissions(path, fs::Permissions::from_mode(0o000)).expect("locking a path");
+        Locked(path.to_string())
+    }
+}
+
+impl Drop for Locked {
+    fn drop(&mut self) {
+        let _ = fs::set_permissions(&self.0, fs::Permissions::from_mode(0o755));
     }
 }

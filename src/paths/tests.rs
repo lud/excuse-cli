@@ -483,9 +483,9 @@ mod parent_dir {
 
 mod find_excuse_file {
     use super::*;
-    use crate::test_support::TestDir;
+    use crate::test_support::{Locked, TestDir};
     use std::fs;
-    use std::os::unix::fs::{PermissionsExt, symlink};
+    use std::os::unix::fs::symlink;
 
     // The tests rely on no `test-excuses.txt` existing in the temporary directory
     // or above it.
@@ -662,22 +662,6 @@ mod find_excuse_file {
         assert_found(&link, &beside_link);
     }
 
-    struct Locked(String);
-
-    impl Locked {
-        fn new(dir: &str) -> Locked {
-            fs::set_permissions(dir, fs::Permissions::from_mode(0o000))
-                .expect("locking a directory");
-            Locked(dir.to_string())
-        }
-    }
-
-    impl Drop for Locked {
-        fn drop(&mut self) {
-            let _ = fs::set_permissions(&self.0, fs::Permissions::from_mode(0o755));
-        }
-    }
-
     #[test]
     fn directory_that_cannot_be_searched_is_an_error() {
         let tmp = TestDir::new();
@@ -703,7 +687,7 @@ mod find_excuse_file {
     fn file_that_cannot_be_read_is_still_found() {
         let tmp = TestDir::new();
         let file = tmp.file("proj/test-excuses.txt", EXCUSE_FILE);
-        fs::set_permissions(&file, fs::Permissions::from_mode(0o000)).expect("locking a file");
+        let _locked = Locked::new(&file);
         assert_found(&tmp.dir("proj/lib"), &file);
     }
 
