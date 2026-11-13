@@ -28,6 +28,10 @@ pub(crate) fn from_bytes(bytes: &[u8]) -> LineSet {
 }
 
 impl LineSet {
+    pub(crate) fn line_count(&self) -> u32 {
+        u32::try_from(self.0.len()).unwrap_or(u32::MAX)
+    }
+
     pub(crate) fn hash_range(&self, range: (u32, u32)) -> Result<String, RangeError> {
         let lines = self
             .lines_in(range)

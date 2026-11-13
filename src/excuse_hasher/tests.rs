@@ -465,3 +465,59 @@ mod out_of_bounds {
         assert_out_of_bounds(b"a\nb\nc\n", (2, 1));
     }
 }
+
+mod line_count {
+    use super::*;
+
+    fn assert_line_count(bytes: &[u8], expected: u32) {
+        assert_eq!(
+            from_bytes(bytes).line_count(),
+            expected,
+            "line count of b\"{}\"",
+            escaped(bytes)
+        );
+    }
+
+    #[test]
+    fn empty_file_has_no_lines() {
+        assert_line_count(b"", 0);
+    }
+
+    #[test]
+    fn bom_alone_has_no_lines() {
+        assert_line_count(BOM, 0);
+    }
+
+    #[test]
+    fn last_line_with_or_without_newline() {
+        assert_line_count(b"a", 1);
+        assert_line_count(b"a\n", 1);
+        assert_line_count(b"a\nb", 2);
+        assert_line_count(b"a\nb\n", 2);
+    }
+
+    #[test]
+    fn blank_lines_are_counted() {
+        assert_line_count(b"\n", 1);
+        assert_line_count(b"\n\n\n", 3);
+        assert_line_count(b"a\n\n\nb\n", 4);
+        assert_line_count(b"a\n\n", 2);
+        assert_line_count(b"  \n\t\n", 2);
+    }
+
+    #[test]
+    fn crlf_lines_are_counted_once() {
+        assert_line_count(b"a\r\nb\r\n", 2);
+        assert_line_count(b"a\r\nb", 2);
+    }
+
+    #[test]
+    fn lone_carriage_return_does_not_add_a_line() {
+        assert_line_count(b"a\rb\n", 1);
+    }
+
+    #[test]
+    fn very_long_file() {
+        assert_line_count("line\n".repeat(200_000).as_bytes(), 200_000);
+    }
+}
