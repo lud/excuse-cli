@@ -14,7 +14,7 @@ pub struct CheckOptions {
     pub file: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct CheckResponse {
     pub status: Status,
     pub excuse_file: String,
@@ -22,18 +22,20 @@ pub struct CheckResponse {
     pub lines: LineCounts,
     pub entry_problems: Vec<EntryProblemReport>,
     pub coverage_problems: Vec<CoverageProblemReport>,
+    #[serde(skip)]
     pub max_entry_problems_shown: u32,
+    #[serde(skip)]
     pub max_coverage_problems_shown: u32,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct LineCounts {
     pub covered: usize,
     pub excused: usize,
     pub unexcused: usize,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct EntryRef {
     pub line: u32,
     pub range: String,
@@ -44,13 +46,14 @@ pub struct EntryRef {
     pub reason: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct OtherEntry {
     pub line: u32,
     pub range: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
 pub enum EntryProblemReport {
     OutsideRoot { entry: EntryRef },
     MissingFile { entry: EntryRef },
@@ -60,7 +63,8 @@ pub enum EntryProblemReport {
     Overlap { entry: EntryRef, other: OtherEntry },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
 pub enum CoverageProblemReport {
     Uncovered {
         range: String,

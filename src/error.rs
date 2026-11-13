@@ -52,5 +52,103 @@ impl Error {
     }
 }
 
+impl serde::Serialize for Error {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeStruct;
+        let mut state = serializer.serialize_struct("Error", 3)?;
+        state.serialize_field("code", self.code())?;
+        state.serialize_field("message", &self.to_string())?;
+        state.serialize_field("details", &Details(self))?;
+        state.end()
+    }
+}
+
+struct Details<'a>(&'a Error);
+
+fn path_only<S: serde::Serializer>(serializer: S, path: &str) -> Result<S::Ok, S::Error> {
+    use serde::ser::SerializeStruct;
+    let mut state = serializer.serialize_struct("Details", 1)?;
+    state.serialize_field("path", path)?;
+    state.end()
+}
+
+fn path_and_cause<S: serde::Serializer>(
+    serializer: S,
+    path: &str,
+    cause: &dyn std::fmt::Display,
+) -> Result<S::Ok, S::Error> {
+    use serde::ser::SerializeStruct;
+    let mut state = serializer.serialize_struct("Details", 2)?;
+    state.serialize_field("path", path)?;
+    state.serialize_field("cause", &cause.to_string())?;
+    state.end()
+}
+
+#[derive(serde::Serialize)]
+struct LineDetail {
+    line: u32,
+    message: String,
+}
+
+impl serde::Serialize for Details<'_> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeStruct;
+        match self.0 {
+            Error::Discovery(DiscoveryError::NotFound { start }) => {
+                let mut state = serializer.serialize_struct("Details", 1)?;
+                state.serialize_field("start", start)?;
+                state.end()
+            }
+            Error::Discovery(DiscoveryError::NotAFile { path })
+            | Error::ExcuseFileMissing { path }
+            | Error::Report(ReportError::NotFound { path })
+            | Error::Report(ReportError::Empty { path })
+            | Error::Report(ReportError::SourceNotFound { path })
+            | Error::Report(ReportError::LineZero { path }) => path_only(serializer, path),
+            Error::Discovery(DiscoveryError::Unreadable { path, source })
+            | Error::ExcuseFileUnreadable { path, source }
+            | Error::Report(ReportError::Unreadable { path, source })
+            | Error::Report(ReportError::SourceUnreadable { path, source })
+            | Error::Source(EntryCheckError::Unreadable { path, source }) => {
+                path_and_cause(serializer, path, source)
+            }
+            Error::ExcuseFileInvalid { path, source } => {
+                let lines: Vec<LineDetail> = match source {
+                    DocumentError::InvalidLines(errors) => errors
+                        .iter()
+                        .map(|line| LineDetail {
+                            line: line.line,
+                            message: line.error.to_string(),
+                        })
+                        .collect(),
+                    _ => Vec::new(),
+                };
+                let mut state = serializer.serialize_struct("Details", 3)?;
+                state.serialize_field("path", path)?;
+                state.serialize_field("cause", &source.to_string())?;
+                state.serialize_field("lines", &lines)?;
+                state.end()
+            }
+            Error::Report(ReportError::Invalid { path, source }) => {
+                path_and_cause(serializer, path, source)
+            }
+            Error::Report(ReportError::NotConfigured {
+                missing_format,
+                missing_report,
+            }) => {
+                let mut state = serializer.serialize_struct("Details", 2)?;
+                state.serialize_field("missing_format", missing_format)?;
+                state.serialize_field("missing_report", missing_report)?;
+                state.end()
+            }
+            Error::Report(ReportError::UnsupportedFormat { format }) => {
+                let mut state = serializer.serialize_struct("Details", 1)?;
+                state.serialize_field("format", format)?;
+                state.end()
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests;

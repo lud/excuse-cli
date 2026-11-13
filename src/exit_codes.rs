@@ -2,7 +2,8 @@ pub const OK: i32 = 0;
 pub const PROBLEMS_FOUND: i32 = 1;
 pub const CANNOT_RUN: i32 = 2;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Status {
     Ok,
     ProblemsFound,

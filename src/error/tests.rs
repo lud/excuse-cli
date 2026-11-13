@@ -224,3 +224,222 @@ mod messages {
         assert!(Error::ExcuseFileMissing { path: path() }.source().is_none());
     }
 }
+
+mod json {
+    use super::*;
+    use crate::excuse_document::LineError;
+    use crate::excuse_entry::EntryError;
+    use crate::excuse_frontmatter::FrontmatterError;
+    use serde_json::{Value, json};
+
+    fn encoded(error: Error) -> Value {
+        serde_json::to_value(&error).expect("encoding an error")
+    }
+
+    fn assert_encoded(error: Error, code: &str, details: Value) {
+        let message = error.to_string();
+        assert_eq!(
+            encoded(error),
+            json!({"code": code, "message": message, "details": details})
+        );
+    }
+
+    #[test]
+    fn keys_are_written_in_a_fixed_order() {
+        let error = Error::from(ReportError::NotFound {
+            path: "/proj/cover/lcov.info".to_string(),
+        });
+        assert_eq!(
+            serde_json::to_string(&error).expect("encoding an error"),
+            "{\"code\":\"report_not_found\",\"message\":\"coverage report /proj/cover/lcov.info not found\",\"details\":{\"path\":\"/proj/cover/lcov.info\"}}"
+        );
+    }
+
+    #[test]
+    fn discovery_errors() {
+        assert_encoded(
+            Error::from(DiscoveryError::NotFound { start: path() }),
+            "excuse_file_not_found",
+            json!({"start": "/proj/some/path"}),
+        );
+        assert_encoded(
+            Error::from(DiscoveryError::NotAFile { path: path() }),
+            "excuse_file_not_a_file",
+            json!({"path": "/proj/some/path"}),
+        );
+        assert_encoded(
+            Error::from(DiscoveryError::Unreadable {
+                path: path(),
+                source: io_error(),
+            }),
+            "excuse_file_unreadable",
+            json!({"path": "/proj/some/path", "cause": "permission denied"}),
+        );
+    }
+
+    #[test]
+    fn excuse_file_missing_and_unreadable() {
+        assert_encoded(
+            Error::ExcuseFileMissing { path: path() },
+            "excuse_file_missing",
+            json!({"path": "/proj/some/path"}),
+        );
+        assert_encoded(
+            Error::ExcuseFileUnreadable {
+                path: path(),
+                source: io_error(),
+            },
+            "excuse_file_unreadable",
+            json!({"path": "/proj/some/path", "cause": "permission denied"}),
+        );
+    }
+
+    #[test]
+    fn invalid_excuse_file_lists_its_invalid_lines() {
+        assert_encoded(
+            Error::ExcuseFileInvalid {
+                path: path(),
+                source: DocumentError::InvalidLines(vec![
+                    LineError {
+                        line: 6,
+                        error: EntryError::MissingHash,
+                    },
+                    LineError {
+                        line: 9,
+                        error: EntryError::MissingReason,
+                    },
+                ]),
+            },
+            "excuse_file_invalid",
+            json!({
+                "path": "/proj/some/path",
+                "cause": "the excuse file has 2 invalid lines",
+                "lines": [
+                    {"line": 6, "message": "missing hash"},
+                    {"line": 9, "message": "missing reason"},
+                ],
+            }),
+        );
+    }
+
+    #[test]
+    fn invalid_excuse_file_without_line_errors_has_an_empty_list() {
+        assert_encoded(
+            Error::ExcuseFileInvalid {
+                path: path(),
+                source: DocumentError::NotUtf8,
+            },
+            "excuse_file_invalid",
+            json!({
+                "path": "/proj/some/path",
+                "cause": "the excuse file is not valid UTF-8",
+                "lines": [],
+            }),
+        );
+        assert_encoded(
+            Error::ExcuseFileInvalid {
+                path: path(),
+                source: DocumentError::Frontmatter(FrontmatterError::MissingVersion),
+            },
+            "excuse_file_invalid",
+            json!({
+                "path": "/proj/some/path",
+                "cause": "the frontmatter has no `version`",
+                "lines": [],
+            }),
+        );
+    }
+
+    #[test]
+    fn report_errors() {
+        assert_encoded(
+            Error::from(ReportError::NotConfigured {
+                missing_format: true,
+                missing_report: false,
+            }),
+            "report_not_configured",
+            json!({"missing_format": true, "missing_report": false}),
+        );
+        assert_encoded(
+            Error::from(ReportError::UnsupportedFormat {
+                format: "cobertura".to_string(),
+            }),
+            "report_format_unsupported",
+            json!({"format": "cobertura"}),
+        );
+        assert_encoded(
+            Error::from(ReportError::NotFound { path: path() }),
+            "report_not_found",
+            json!({"path": "/proj/some/path"}),
+        );
+        assert_encoded(
+            Error::from(ReportError::Unreadable {
+                path: path(),
+                source: io_error(),
+            }),
+            "report_unreadable",
+            json!({"path": "/proj/some/path", "cause": "permission denied"}),
+        );
+        assert_encoded(
+            Error::from(ReportError::Invalid {
+                path: path(),
+                source: LcovError::InvalidLineRecord { line: 3 },
+            }),
+            "report_invalid",
+            json!({"path": "/proj/some/path", "cause": "line 3: invalid DA record"}),
+        );
+        assert_encoded(
+            Error::from(ReportError::Empty { path: path() }),
+            "report_empty",
+            json!({"path": "/proj/some/path"}),
+        );
+        assert_encoded(
+            Error::from(ReportError::SourceNotFound { path: path() }),
+            "report_source_not_found",
+            json!({"path": "/proj/some/path"}),
+        );
+        assert_encoded(
+            Error::from(ReportError::SourceUnreadable {
+                path: path(),
+                source: io_error(),
+            }),
+            "report_source_unreadable",
+            json!({"path": "/proj/some/path", "cause": "permission denied"}),
+        );
+        assert_encoded(
+            Error::from(ReportError::LineZero { path: path() }),
+            "report_line_zero",
+            json!({"path": "/proj/some/path"}),
+        );
+    }
+
+    #[test]
+    fn source_errors() {
+        assert_encoded(
+            Error::from(EntryCheckError::Unreadable {
+                path: path(),
+                source: io_error(),
+            }),
+            "source_unreadable",
+            json!({"path": "/proj/some/path", "cause": "permission denied"}),
+        );
+    }
+
+    #[test]
+    fn code_and_message_are_those_of_the_error() {
+        let error = Error::from(ReportError::Empty { path: path() });
+        let (code, message) = (error.code(), error.to_string());
+        let value = encoded(error);
+        assert_eq!(value["code"], code);
+        assert_eq!(value["message"], message);
+    }
+
+    #[test]
+    fn paths_with_quotes_and_unicode_are_escaped() {
+        let odd = "/proj/my \"dir\"/été\t.ex".to_string();
+        let text = serde_json::to_string(&Error::ExcuseFileMissing { path: odd.clone() })
+            .expect("encoding an error");
+        let decoded: Value = serde_json::from_str(&text).expect("decoding the error");
+        assert_eq!(decoded["details"]["path"], odd);
+    }
+}

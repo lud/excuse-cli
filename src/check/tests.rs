@@ -805,3 +805,332 @@ mod errors {
         }
     }
 }
+
+mod json {
+    use super::*;
+    use serde_json::{Value, json};
+
+    fn response(
+        entry_problems: Vec<EntryProblemReport>,
+        coverage_problems: Vec<CoverageProblemReport>,
+    ) -> CheckResponse {
+        let status = if entry_problems.is_empty() && coverage_problems.is_empty() {
+            Status::Ok
+        } else {
+            Status::ProblemsFound
+        };
+        CheckResponse {
+            status,
+            excuse_file: "test-excuses.txt".to_string(),
+            report: "cover/lcov.info".to_string(),
+            lines: LineCounts {
+                covered: 950,
+                excused: 40,
+                unexcused: 10,
+            },
+            entry_problems,
+            coverage_problems,
+            max_entry_problems_shown: 5,
+            max_coverage_problems_shown: 100,
+        }
+    }
+
+    fn encoded(response: &CheckResponse) -> Value {
+        serde_json::to_value(response).expect("encoding a response")
+    }
+
+    fn entry() -> EntryRef {
+        entry_ref(12, "lib/a.ex:10-14", "lib/a.ex", (10, 14), A)
+    }
+
+    fn entry_json() -> Value {
+        json!({
+            "line": 12,
+            "range": "lib/a.ex:10-14",
+            "path": "lib/a.ex",
+            "start": 10,
+            "end": 14,
+            "hash": "e6c632b61e96",
+            "reason": "a reason",
+        })
+    }
+
+    fn entry_problem_json(problem: EntryProblemReport) -> Value {
+        encoded(&response(vec![problem], vec![]))["entry_problems"][0].clone()
+    }
+
+    fn coverage_problem_json(problem: CoverageProblemReport) -> Value {
+        encoded(&response(vec![], vec![problem]))["coverage_problems"][0].clone()
+    }
+
+    #[test]
+    fn response_without_problems() {
+        assert_eq!(
+            encoded(&response(vec![], vec![])),
+            json!({
+                "status": "ok",
+                "excuse_file": "test-excuses.txt",
+                "report": "cover/lcov.info",
+                "lines": {"covered": 950, "excused": 40, "unexcused": 10},
+                "entry_problems": [],
+                "coverage_problems": [],
+            })
+        );
+    }
+
+    #[test]
+    fn keys_are_written_in_a_fixed_order() {
+        assert_eq!(
+            serde_json::to_string(&response(vec![], vec![])).expect("encoding a response"),
+            "{\"status\":\"ok\",\"excuse_file\":\"test-excuses.txt\",\"report\":\"cover/lcov.info\",\"lines\":{\"covered\":950,\"excused\":40,\"unexcused\":10},\"entry_problems\":[],\"coverage_problems\":[]}"
+        );
+    }
+
+    #[test]
+    fn keys_of_a_problem_are_written_in_a_fixed_order() {
+        let text = serde_json::to_string(&response(
+            vec![EntryProblemReport::Overlap {
+                entry: entry(),
+                other: OtherEntry {
+                    line: 15,
+                    range: "lib/a.ex:12".to_string(),
+                },
+            }],
+            vec![uncovered("lib/a.ex:20-22", "lib/a.ex", (20, 22))],
+        ))
+        .expect("encoding a response");
+        assert!(
+            text.contains("\"entry_problems\":[{\"kind\":\"overlap\",\"entry\":{\"line\":12,\"range\":\"lib/a.ex:10-14\",\"path\":\"lib/a.ex\",\"start\":10,\"end\":14,\"hash\":\"e6c632b61e96\",\"reason\":\"a reason\"},\"other\":{\"line\":15,\"range\":\"lib/a.ex:12\"}}]"),
+            "{text}"
+        );
+        assert!(
+            text.contains("\"coverage_problems\":[{\"kind\":\"uncovered\",\"range\":\"lib/a.ex:20-22\",\"path\":\"lib/a.ex\",\"start\":20,\"end\":22}]"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn status_with_problems() {
+        let with_entry_problem =
+            response(vec![EntryProblemReport::Stale { entry: entry() }], vec![]);
+        assert_eq!(encoded(&with_entry_problem)["status"], "problems_found");
+    }
+
+    #[test]
+    fn limits_are_left_out() {
+        let value = encoded(&response(vec![], vec![]));
+        let keys: Vec<&String> = value.as_object().expect("an object").keys().collect();
+        assert_eq!(keys.len(), 6);
+        assert!(value.get("max_entry_problems_shown").is_none());
+        assert!(value.get("max_coverage_problems_shown").is_none());
+    }
+
+    #[test]
+    fn entry_problems_with_only_an_entry() {
+        let cases = [
+            (
+                EntryProblemReport::OutsideRoot { entry: entry() },
+                "outside_root",
+            ),
+            (
+                EntryProblemReport::MissingFile { entry: entry() },
+                "missing_file",
+            ),
+            (
+                EntryProblemReport::NotAFile { entry: entry() },
+                "not_a_file",
+            ),
+            (EntryProblemReport::Stale { entry: entry() }, "stale"),
+        ];
+        for (problem, kind) in cases {
+            assert_eq!(
+                entry_problem_json(problem),
+                json!({"kind": kind, "entry": entry_json()})
+            );
+        }
+    }
+
+    #[test]
+    fn past_end_of_file_carries_the_lines_of_the_file() {
+        assert_eq!(
+            entry_problem_json(EntryProblemReport::PastEndOfFile {
+                entry: entry(),
+                file_lines: 9,
+            }),
+            json!({"kind": "past_end_of_file", "entry": entry_json(), "file_lines": 9})
+        );
+    }
+
+    #[test]
+    fn overlap_names_the_other_entry_by_line_and_range() {
+        assert_eq!(
+            entry_problem_json(EntryProblemReport::Overlap {
+                entry: entry(),
+                other: OtherEntry {
+                    line: 15,
+                    range: "lib/a.ex:12".to_string(),
+                },
+            }),
+            json!({
+                "kind": "overlap",
+                "entry": entry_json(),
+                "other": {"line": 15, "range": "lib/a.ex:12"},
+            })
+        );
+    }
+
+    #[test]
+    fn uncovered_block() {
+        assert_eq!(
+            coverage_problem_json(uncovered("lib/a.ex:20-22", "lib/a.ex", (20, 22))),
+            json!({
+                "kind": "uncovered",
+                "range": "lib/a.ex:20-22",
+                "path": "lib/a.ex",
+                "start": 20,
+                "end": 22,
+            })
+        );
+        assert_eq!(
+            coverage_problem_json(uncovered("lib/a.ex:7", "lib/a.ex", (7, 7))),
+            json!({
+                "kind": "uncovered",
+                "range": "lib/a.ex:7",
+                "path": "lib/a.ex",
+                "start": 7,
+                "end": 7,
+            })
+        );
+    }
+
+    #[test]
+    fn entry_holding_covered_lines() {
+        assert_eq!(
+            coverage_problem_json(ExcusedCovered {
+                entry: entry(),
+                covered: vec![10, 12, 14],
+            }),
+            json!({"kind": "excused_covered", "entry": entry_json(), "covered": [10, 12, 14]})
+        );
+    }
+
+    #[test]
+    fn entry_with_nothing_to_excuse() {
+        assert_eq!(
+            coverage_problem_json(NothingToExcuse { entry: entry() }),
+            json!({"kind": "nothing_to_excuse", "entry": entry_json()})
+        );
+    }
+
+    #[test]
+    fn problems_keep_their_order() {
+        let value = encoded(&response(
+            vec![
+                EntryProblemReport::Stale { entry: entry() },
+                EntryProblemReport::MissingFile { entry: entry() },
+                EntryProblemReport::Stale { entry: entry() },
+            ],
+            vec![
+                uncovered("lib/b.ex:1", "lib/b.ex", (1, 1)),
+                NothingToExcuse { entry: entry() },
+                uncovered("lib/a.ex:1", "lib/a.ex", (1, 1)),
+            ],
+        ));
+        let kinds = |list: &str| -> Vec<String> {
+            value[list]
+                .as_array()
+                .expect("a list")
+                .iter()
+                .map(|problem| problem["kind"].as_str().expect("a kind").to_string())
+                .collect()
+        };
+        assert_eq!(kinds("entry_problems"), ["stale", "missing_file", "stale"]);
+        assert_eq!(
+            kinds("coverage_problems"),
+            ["uncovered", "nothing_to_excuse", "uncovered"]
+        );
+        assert_eq!(value["coverage_problems"][0]["path"], "lib/b.ex");
+    }
+
+    #[test]
+    fn quotes_unicode_and_control_characters_are_escaped() {
+        let problem = uncovered(
+            "\"docs/my \\\"file\\\" été.ex\":3",
+            "docs/my \"file\" été.ex",
+            (3, 3),
+        );
+        let text = serde_json::to_string(&response(vec![], vec![problem.clone()]))
+            .expect("encoding a response");
+        let decoded: Value = serde_json::from_str(&text).expect("decoding the response");
+        assert_eq!(
+            decoded["coverage_problems"][0]["path"],
+            "docs/my \"file\" été.ex"
+        );
+        assert_eq!(
+            decoded["coverage_problems"][0]["range"],
+            "\"docs/my \\\"file\\\" été.ex\":3"
+        );
+
+        let mut entry = entry();
+        entry.reason = "tab\there, quote \" and backslash \\".to_string();
+        let value = entry_problem_json(EntryProblemReport::Stale { entry });
+        assert_eq!(
+            value["entry"]["reason"],
+            "tab\there, quote \" and backslash \\"
+        );
+    }
+
+    #[test]
+    fn largest_numbers() {
+        let mut big = response(
+            vec![EntryProblemReport::PastEndOfFile {
+                entry: entry_ref(u32::MAX, "a.ex:1-4294967295", "a.ex", (1, u32::MAX), A),
+                file_lines: u32::MAX,
+            }],
+            vec![],
+        );
+        big.lines.covered = 5_000_000_000;
+        let value = encoded(&big);
+        assert_eq!(value["lines"]["covered"], 5_000_000_000u64);
+        assert_eq!(value["entry_problems"][0]["file_lines"], 4_294_967_295u32);
+        assert_eq!(value["entry_problems"][0]["entry"]["end"], 4_294_967_295u32);
+        assert_eq!(
+            value["entry_problems"][0]["entry"]["line"],
+            4_294_967_295u32
+        );
+    }
+
+    #[test]
+    fn response_of_a_real_check() {
+        let tmp = project(&format!("lib/a.ex:2 {OTHER} a reason\n"));
+        let value = encoded(&run(&tmp.path("proj")));
+        assert_eq!(
+            value,
+            json!({
+                "status": "problems_found",
+                "excuse_file": "test-excuses.txt",
+                "report": "cover/lcov.info",
+                "lines": {"covered": 2, "excused": 0, "unexcused": 2},
+                "entry_problems": [{
+                    "kind": "stale",
+                    "entry": {
+                        "line": 6,
+                        "range": "lib/a.ex:2",
+                        "path": "lib/a.ex",
+                        "start": 2,
+                        "end": 2,
+                        "hash": OTHER,
+                        "reason": "a reason",
+                    },
+                }],
+                "coverage_problems": [{
+                    "kind": "uncovered",
+                    "range": "lib/a.ex:2-3",
+                    "path": "lib/a.ex",
+                    "start": 2,
+                    "end": 3,
+                }],
+            })
+        );
+    }
+}
