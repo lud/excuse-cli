@@ -9,6 +9,9 @@ pub mod excuse_hasher;
 pub mod excuse_parser;
 pub mod paths;
 
+#[cfg(test)]
+mod test_support;
+
 // Calls items that no production code uses yet, to silence dead-code warnings.
 // Remove each call once production code uses the item, and the function once empty.
 pub fn use_unused_functions() {

@@ -13,3 +13,6 @@ xxhash-rust = { version = "0.8.19", features = ["xxh3"] }
 [[bin]]
 name = "excuse"
 path = "src/main.rs"
+
+[dev-dependencies]
+tempfile = "3.27.0"

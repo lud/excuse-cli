@@ -483,63 +483,13 @@ mod parent_dir {
 
 mod find_excuse_file {
     use super::*;
+    use crate::test_support::TestDir;
     use std::fs;
     use std::os::unix::fs::{PermissionsExt, symlink};
-    use std::path::PathBuf;
-    use std::sync::atomic::{AtomicU32, Ordering};
 
-    static COUNTER: AtomicU32 = AtomicU32::new(0);
-
-    // A directory of its own under the system temporary directory, removed when
-    // dropped. The tests rely on no `test-excuses.txt` existing in the temporary
-    // directory or above it.
-    struct TempDir(PathBuf);
-
-    impl TempDir {
-        fn new() -> TempDir {
-            let name = format!(
-                "excuse-paths-{}-{}",
-                std::process::id(),
-                COUNTER.fetch_add(1, Ordering::SeqCst)
-            );
-            let path = std::env::temp_dir().join(name);
-            fs::create_dir_all(&path).expect("creating the temporary directory");
-            let path = fs::canonicalize(&path).expect("canonicalizing the temporary directory");
-            TempDir(path)
-        }
-
-        fn path(&self, relative: &str) -> String {
-            let path = if relative.is_empty() {
-                self.0.clone()
-            } else {
-                self.0.join(relative)
-            };
-            path.to_str().expect("a UTF-8 temporary path").to_string()
-        }
-
-        fn dir(&self, relative: &str) -> String {
-            let path = self.path(relative);
-            fs::create_dir_all(&path).expect("creating a directory");
-            path
-        }
-
-        fn file(&self, relative: &str) -> String {
-            let path = self.path(relative);
-            fs::create_dir_all(parent_of(&path)).expect("creating the directory of a file");
-            fs::write(&path, "+++\nversion = 1\n+++\n").expect("writing a file");
-            path
-        }
-    }
-
-    impl Drop for TempDir {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
-        }
-    }
-
-    fn parent_of(path: &str) -> &str {
-        &path[..path.rfind('/').expect("an absolute path")]
-    }
+    // The tests rely on no `test-excuses.txt` existing in the temporary directory
+    // or above it.
+    const EXCUSE_FILE: &str = "+++\nversion = 1\n+++\n";
 
     fn assert_found(start: &str, expected: &str) {
         match find_excuse_file(start) {
@@ -564,30 +514,30 @@ mod find_excuse_file {
 
     #[test]
     fn file_in_the_start_directory() {
-        let tmp = TempDir::new();
-        let file = tmp.file("proj/test-excuses.txt");
+        let tmp = TestDir::new();
+        let file = tmp.file("proj/test-excuses.txt", EXCUSE_FILE);
         assert_found(&tmp.path("proj"), &file);
     }
 
     #[test]
     fn file_in_the_parent_directory() {
-        let tmp = TempDir::new();
-        let file = tmp.file("proj/test-excuses.txt");
+        let tmp = TestDir::new();
+        let file = tmp.file("proj/test-excuses.txt", EXCUSE_FILE);
         assert_found(&tmp.dir("proj/lib"), &file);
     }
 
     #[test]
     fn file_several_directories_up() {
-        let tmp = TempDir::new();
-        let file = tmp.file("proj/test-excuses.txt");
+        let tmp = TestDir::new();
+        let file = tmp.file("proj/test-excuses.txt", EXCUSE_FILE);
         assert_found(&tmp.dir("proj/lib/a/b/c/d"), &file);
     }
 
     #[test]
     fn nearest_file_wins() {
-        let tmp = TempDir::new();
-        let outer = tmp.file("mono/test-excuses.txt");
-        let inner = tmp.file("mono/apps/web/test-excuses.txt");
+        let tmp = TestDir::new();
+        let outer = tmp.file("mono/test-excuses.txt", EXCUSE_FILE);
+        let inner = tmp.file("mono/apps/web/test-excuses.txt", EXCUSE_FILE);
         assert_found(&tmp.dir("mono/apps/web/lib"), &inner);
         assert_found(&tmp.path("mono/apps/web"), &inner);
         assert_found(&tmp.path("mono/apps"), &outer);
@@ -596,39 +546,39 @@ mod find_excuse_file {
 
     #[test]
     fn file_in_a_child_directory_is_not_found() {
-        let tmp = TempDir::new();
-        tmp.file("proj/lib/test-excuses.txt");
+        let tmp = TestDir::new();
+        tmp.file("proj/lib/test-excuses.txt", EXCUSE_FILE);
         assert_not_found(&tmp.path("proj"));
     }
 
     #[test]
     fn file_in_a_sibling_directory_is_not_found() {
-        let tmp = TempDir::new();
-        tmp.file("proj/lib/test-excuses.txt");
+        let tmp = TestDir::new();
+        tmp.file("proj/lib/test-excuses.txt", EXCUSE_FILE);
         assert_not_found(&tmp.dir("proj/test"));
     }
 
     #[test]
     fn no_file_anywhere() {
-        let tmp = TempDir::new();
+        let tmp = TestDir::new();
         assert_not_found(&tmp.dir("proj/lib"));
         assert_not_found(&tmp.path(""));
     }
 
     #[test]
     fn files_with_other_names_are_not_found() {
-        let tmp = TempDir::new();
-        tmp.file("proj/test-excuses.txt.bak");
-        tmp.file("proj/.test-excuses.txt");
-        tmp.file("proj/test-excuses");
-        tmp.file("proj/excuses.txt");
-        tmp.file("proj/my-test-excuses.txt");
+        let tmp = TestDir::new();
+        tmp.file("proj/test-excuses.txt.bak", EXCUSE_FILE);
+        tmp.file("proj/.test-excuses.txt", EXCUSE_FILE);
+        tmp.file("proj/test-excuses", EXCUSE_FILE);
+        tmp.file("proj/excuses.txt", EXCUSE_FILE);
+        tmp.file("proj/my-test-excuses.txt", EXCUSE_FILE);
         assert_not_found(&tmp.path("proj"));
     }
 
     #[test]
     fn empty_file_is_found() {
-        let tmp = TempDir::new();
+        let tmp = TestDir::new();
         let file = tmp.path("proj/test-excuses.txt");
         tmp.dir("proj");
         fs::write(&file, "").expect("writing an empty file");
@@ -637,8 +587,8 @@ mod find_excuse_file {
 
     #[test]
     fn directories_with_spaces_and_unicode() {
-        let tmp = TempDir::new();
-        let file = tmp.file("my proj été/test-excuses.txt");
+        let tmp = TestDir::new();
+        let file = tmp.file("my proj été/test-excuses.txt", EXCUSE_FILE);
         assert_found(&tmp.dir("my proj été/lib 日本/a b"), &file);
     }
 
@@ -653,15 +603,15 @@ mod find_excuse_file {
 
     #[test]
     fn directory_named_like_the_file_is_an_error() {
-        let tmp = TempDir::new();
+        let tmp = TestDir::new();
         let dir = tmp.dir("proj/test-excuses.txt");
         assert_not_a_file(&tmp.path("proj"), &dir);
     }
 
     #[test]
     fn directory_named_like_the_file_hides_the_files_above() {
-        let tmp = TempDir::new();
-        tmp.file("proj/test-excuses.txt");
+        let tmp = TestDir::new();
+        tmp.file("proj/test-excuses.txt", EXCUSE_FILE);
         let dir = tmp.dir("proj/lib/test-excuses.txt");
         assert_not_a_file(&tmp.path("proj/lib"), &dir);
         assert_not_a_file(&tmp.dir("proj/lib/deep"), &dir);
@@ -669,8 +619,8 @@ mod find_excuse_file {
 
     #[test]
     fn symlink_to_a_file_is_found() {
-        let tmp = TempDir::new();
-        let target = tmp.file("shared/excuses.txt");
+        let tmp = TestDir::new();
+        let target = tmp.file("shared/excuses.txt", EXCUSE_FILE);
         let link = tmp.path("proj/test-excuses.txt");
         tmp.dir("proj");
         symlink(&target, &link).expect("creating a symlink");
@@ -679,7 +629,7 @@ mod find_excuse_file {
 
     #[test]
     fn symlink_to_a_directory_is_an_error() {
-        let tmp = TempDir::new();
+        let tmp = TestDir::new();
         let target = tmp.dir("shared");
         let link = tmp.path("proj/test-excuses.txt");
         tmp.dir("proj");
@@ -689,8 +639,8 @@ mod find_excuse_file {
 
     #[test]
     fn broken_symlink_is_an_error() {
-        let tmp = TempDir::new();
-        tmp.file("proj/test-excuses.txt");
+        let tmp = TestDir::new();
+        tmp.file("proj/test-excuses.txt", EXCUSE_FILE);
         let link = tmp.path("proj/lib/test-excuses.txt");
         tmp.dir("proj/lib");
         symlink(tmp.path("missing.txt"), &link).expect("creating a symlink");
@@ -699,8 +649,8 @@ mod find_excuse_file {
 
     #[test]
     fn parents_are_taken_from_the_text_of_the_start_directory() {
-        let tmp = TempDir::new();
-        tmp.file("real/test-excuses.txt");
+        let tmp = TestDir::new();
+        tmp.file("real/test-excuses.txt", EXCUSE_FILE);
         let target = tmp.dir("real/lib");
         let link = tmp.path("link");
         symlink(&target, &link).expect("creating a symlink");
@@ -708,7 +658,7 @@ mod find_excuse_file {
         assert_found(&target, &tmp.path("real/test-excuses.txt"));
         assert_not_found(&link);
 
-        let beside_link = tmp.file("test-excuses.txt");
+        let beside_link = tmp.file("test-excuses.txt", EXCUSE_FILE);
         assert_found(&link, &beside_link);
     }
 
@@ -730,8 +680,8 @@ mod find_excuse_file {
 
     #[test]
     fn directory_that_cannot_be_searched_is_an_error() {
-        let tmp = TempDir::new();
-        tmp.file("proj/test-excuses.txt");
+        let tmp = TestDir::new();
+        tmp.file("proj/test-excuses.txt", EXCUSE_FILE);
         let locked_dir = tmp.dir("proj/locked");
         let start = tmp.dir("proj/locked/lib");
         let _locked = Locked::new(&locked_dir);
@@ -751,16 +701,16 @@ mod find_excuse_file {
 
     #[test]
     fn file_that_cannot_be_read_is_still_found() {
-        let tmp = TempDir::new();
-        let file = tmp.file("proj/test-excuses.txt");
+        let tmp = TestDir::new();
+        let file = tmp.file("proj/test-excuses.txt", EXCUSE_FILE);
         fs::set_permissions(&file, fs::Permissions::from_mode(0o000)).expect("locking a file");
         assert_found(&tmp.dir("proj/lib"), &file);
     }
 
     #[test]
     fn found_path_is_built_from_the_start_directory() {
-        let tmp = TempDir::new();
-        tmp.file("proj/test-excuses.txt");
+        let tmp = TestDir::new();
+        tmp.file("proj/test-excuses.txt", EXCUSE_FILE);
         let start = tmp.dir("proj/lib/deep");
         let found = find_excuse_file(&start).expect("finding the file");
         assert_eq!(
