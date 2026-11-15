@@ -1,3 +1,4 @@
+mod atomic_write;
 pub mod check;
 pub mod check_text;
 pub mod cli;
@@ -28,6 +29,7 @@ pub fn use_unused_functions() {
     if let Ok(document) = excuse_document::parse_document(b"+++\nversion = 1\n+++\n") {
         let _ = excuse_document::format_document(&document);
     }
+    let _ = atomic_write::write_if_changed("", b"");
     let coverage = coverage_model::Coverage::new();
     let _ = coverage.line_state("a", 1);
 }

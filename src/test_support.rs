@@ -42,13 +42,19 @@ impl TestDir {
     }
 }
 
-// Removes every permission from a file or a directory, and gives them back when
-// dropped. Declare it after the `TestDir` so the directory can still be removed.
+// Removes the permissions of a file or a directory (all of them with `new`, the
+// write ones with `read_only`), and gives them back when dropped. Declare it
+// after the `TestDir` so the directory can still be removed.
 pub(crate) struct Locked(String);
 
 impl Locked {
     pub(crate) fn new(path: &str) -> Locked {
         fs::set_permissions(path, fs::Permissions::from_mode(0o000)).expect("locking a path");
+        Locked(path.to_string())
+    }
+
+    pub(crate) fn read_only(path: &str) -> Locked {
+        fs::set_permissions(path, fs::Permissions::from_mode(0o555)).expect("locking a path");
         Locked(path.to_string())
     }
 }
