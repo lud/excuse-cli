@@ -450,6 +450,37 @@ mod errors {
     }
 
     #[test]
+    fn path_through_a_regular_file() {
+        let tmp = TestDir::new();
+        let file = tmp.file("proj/notes.txt", "old\n");
+        let path = tmp.path("proj/notes.txt/test-excuses.txt");
+        let err = error(&path, b"content\n");
+        assert_eq!(err.path, path);
+        assert_eq!(err.source.kind(), std::io::ErrorKind::NotADirectory);
+        assert_eq!(read(&file), b"old\n");
+        assert_eq!(names(&tmp.path("proj")), ["notes.txt"]);
+    }
+
+    #[test]
+    fn symlink_loop() {
+        let tmp = TestDir::new();
+        tmp.dir("proj");
+        let first = tmp.path("proj/test-excuses.txt");
+        let second = tmp.path("proj/other.txt");
+        symlink(&second, &first).expect("creating a symlink");
+        symlink(&first, &second).expect("creating a symlink");
+        let err = error(&first, b"content\n");
+        assert_eq!(err.path, first);
+        assert_eq!(names(&tmp.path("proj")), ["other.txt", "test-excuses.txt"]);
+        assert!(
+            fs::symlink_metadata(&first)
+                .expect("metadata")
+                .file_type()
+                .is_symlink()
+        );
+    }
+
+    #[test]
     fn error_message_names_the_file() {
         let tmp = TestDir::new();
         let path = tmp.path("nowhere/test-excuses.txt");
