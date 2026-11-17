@@ -1,5 +1,6 @@
 use thiserror::Error;
 
+use crate::add::AddProblem;
 use crate::coverage_report::ReportError;
 use crate::entry_checks::EntryCheckError;
 use crate::excuse_document::DocumentError;
@@ -27,6 +28,17 @@ pub enum Error {
     Report(#[from] ReportError),
     #[error(transparent)]
     Source(#[from] EntryCheckError),
+    #[error("cannot write the excuse file {path}")]
+    ExcuseFileUnwritable {
+        path: String,
+        #[source]
+        source: std::io::Error,
+    },
+    #[error("{}", add_refused_message(path, problems))]
+    AddRefused {
+        path: String,
+        problems: Vec<AddProblem>,
+    },
     #[error("cannot use the current directory: it is unavailable or not valid UTF-8")]
     CurrentDirUnavailable,
     #[error("{message}")]
@@ -54,8 +66,16 @@ impl Error {
             Error::Source(EntryCheckError::Unreadable { .. }) => "source_unreadable",
             Error::CurrentDirUnavailable => "current_dir_unavailable",
             Error::InvalidArguments { .. } => "invalid_arguments",
+            Error::ExcuseFileUnwritable { .. } => "excuse_file_unwritable",
+            Error::AddRefused { .. } => "add_refused",
         }
     }
+}
+
+fn add_refused_message(path: &str, problems: &[AddProblem]) -> String {
+    let count = problems.len();
+    let noun = if count == 1 { "problem" } else { "problems" };
+    format!("cannot add to the excuse file {path}: the request has {count} {noun}")
 }
 
 impl serde::Serialize for Error {
@@ -150,6 +170,15 @@ impl serde::Serialize for Details<'_> {
             Error::Report(ReportError::UnsupportedFormat { format }) => {
                 let mut state = serializer.serialize_struct("Details", 1)?;
                 state.serialize_field("format", format)?;
+                state.end()
+            }
+            Error::ExcuseFileUnwritable { path, source } => {
+                path_and_cause(serializer, path, source)
+            }
+            Error::AddRefused { path, problems } => {
+                let mut state = serializer.serialize_struct("Details", 2)?;
+                state.serialize_field("path", path)?;
+                state.serialize_field("problems", problems)?;
                 state.end()
             }
             Error::CurrentDirUnavailable | Error::InvalidArguments { .. } => {

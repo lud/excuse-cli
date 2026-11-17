@@ -40,6 +40,11 @@ impl LineSet {
         Ok(format!("{hash:016x}")[..12].to_string())
     }
 
+    pub(crate) fn is_blank_range(&self, range: (u32, u32)) -> bool {
+        self.lines_in(range)
+            .is_some_and(|lines| lines.iter().all(|line| line.is_empty()))
+    }
+
     fn lines_in(&self, (start, end): (u32, u32)) -> Option<&[Vec<u8>]> {
         let start = usize::try_from(start).ok()?;
         let end = usize::try_from(end).ok()?;

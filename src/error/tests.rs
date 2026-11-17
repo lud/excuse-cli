@@ -505,3 +505,123 @@ mod command_line_errors {
         assert!(invalid_arguments().source().is_none());
     }
 }
+
+mod add_errors {
+    use super::*;
+    use crate::add::{AddProblem, AddProblemKind};
+    use serde_json::json;
+
+    fn problem(kind: AddProblemKind) -> AddProblem {
+        AddProblem {
+            range: "/proj/lib/a.ex:3".to_string(),
+            path: "/proj/lib/a.ex".to_string(),
+            start: 3,
+            end: 3,
+            kind,
+        }
+    }
+
+    fn refused(problems: Vec<AddProblem>) -> Error {
+        Error::AddRefused {
+            path: "/proj/test-excuses.txt".to_string(),
+            problems,
+        }
+    }
+
+    fn unwritable() -> Error {
+        Error::ExcuseFileUnwritable {
+            path: "/proj/test-excuses.txt".to_string(),
+            source: io_error(),
+        }
+    }
+
+    #[test]
+    fn codes() {
+        assert_eq!(refused(vec![]).code(), "add_refused");
+        assert_eq!(unwritable().code(), "excuse_file_unwritable");
+    }
+
+    #[test]
+    fn refusal_message_counts_the_problems() {
+        assert_eq!(
+            refused(vec![problem(AddProblemKind::Blank)]).to_string(),
+            "cannot add to the excuse file /proj/test-excuses.txt: the request has 1 problem"
+        );
+        assert_eq!(
+            refused(vec![
+                problem(AddProblemKind::Blank),
+                problem(AddProblemKind::MissingFile)
+            ])
+            .to_string(),
+            "cannot add to the excuse file /proj/test-excuses.txt: the request has 2 problems"
+        );
+    }
+
+    #[test]
+    fn unwritable_message_names_the_file_and_keeps_its_cause() {
+        let error = unwritable();
+        assert_eq!(
+            error.to_string(),
+            "cannot write the excuse file /proj/test-excuses.txt"
+        );
+        assert_eq!(
+            error.source().expect("a source").to_string(),
+            "permission denied"
+        );
+    }
+
+    #[test]
+    fn refusal_has_no_source() {
+        assert!(
+            refused(vec![problem(AddProblemKind::Blank)])
+                .source()
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn refusal_json_lists_every_problem() {
+        let error = refused(vec![
+            problem(AddProblemKind::Covered { covered: vec![3] }),
+            problem(AddProblemKind::NotAFile),
+        ]);
+        let message = error.to_string();
+        assert_eq!(
+            serde_json::to_value(&error).expect("encoding an error"),
+            json!({
+                "code": "add_refused",
+                "message": message,
+                "details": {
+                    "path": "/proj/test-excuses.txt",
+                    "problems": [
+                        {"kind": "covered", "range": "/proj/lib/a.ex:3", "path": "/proj/lib/a.ex",
+                         "start": 3, "end": 3, "covered": [3]},
+                        {"kind": "not_a_file", "range": "/proj/lib/a.ex:3", "path": "/proj/lib/a.ex",
+                         "start": 3, "end": 3},
+                    ],
+                },
+            })
+        );
+    }
+
+    #[test]
+    fn keys_of_a_refusal_are_written_in_a_fixed_order() {
+        assert_eq!(
+            serde_json::to_string(&refused(vec![problem(AddProblemKind::Blank)]))
+                .expect("encoding an error"),
+            "{\"code\":\"add_refused\",\"message\":\"cannot add to the excuse file /proj/test-excuses.txt: the request has 1 problem\",\"details\":{\"path\":\"/proj/test-excuses.txt\",\"problems\":[{\"kind\":\"blank\",\"range\":\"/proj/lib/a.ex:3\",\"path\":\"/proj/lib/a.ex\",\"start\":3,\"end\":3}]}}"
+        );
+    }
+
+    #[test]
+    fn unwritable_json() {
+        assert_eq!(
+            serde_json::to_value(unwritable()).expect("encoding an error"),
+            json!({
+                "code": "excuse_file_unwritable",
+                "message": "cannot write the excuse file /proj/test-excuses.txt",
+                "details": {"path": "/proj/test-excuses.txt", "cause": "permission denied"},
+            })
+        );
+    }
+}

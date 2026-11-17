@@ -1,3 +1,4 @@
+pub mod add;
 mod atomic_write;
 pub mod check;
 pub mod check_text;
@@ -22,14 +23,3 @@ pub mod warning;
 
 #[cfg(test)]
 mod test_support;
-
-// Calls items that no production code uses yet, to silence dead-code warnings.
-// Remove each call once production code uses the item, and the function once empty.
-pub fn use_unused_functions() {
-    if let Ok(document) = excuse_document::parse_document(b"+++\nversion = 1\n+++\n") {
-        let _ = excuse_document::format_document(&document);
-    }
-    let _ = atomic_write::write_if_changed("", b"");
-    let coverage = coverage_model::Coverage::new();
-    let _ = coverage.line_state("a", 1);
-}

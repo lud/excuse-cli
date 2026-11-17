@@ -34,7 +34,7 @@ pub enum EntryCheckError {
     },
 }
 
-enum Source {
+pub(crate) enum Source {
     Missing,
     NotAFile,
     Lines(LineSet),
@@ -103,7 +103,7 @@ fn lines_problem(lines: &LineSet, entry: &Entry, index: usize) -> Option<EntryPr
     }
 }
 
-fn read_source(path: &str) -> Result<Source, EntryCheckError> {
+pub(crate) fn read_source(path: &str) -> Result<Source, EntryCheckError> {
     let unreadable = |source| EntryCheckError::Unreadable {
         path: path.to_string(),
         source,

@@ -2,10 +2,10 @@ use crate::coverage_comparison::{self, CoverageProblem, ExcusedRange};
 use crate::coverage_report::load_coverage;
 use crate::entry_checks::{self, EntryProblem};
 use crate::error::Error;
-use crate::excuse_document::{CommentedEntry, parse_document};
+use crate::excuse_document::{CommentedEntry, Document, parse_document};
 use crate::excuse_formatter::format_path;
 use crate::exit_codes::Status;
-use crate::paths::{self, DiscoveryError};
+use crate::paths;
 use crate::warning::Warning;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -85,30 +85,9 @@ pub fn check(
     options: &CheckOptions,
     warn: &mut dyn FnMut(Warning),
 ) -> Result<CheckResponse, Error> {
-    let excuse_path = locate_excuse_file(options)?;
+    let (excuse_path, document) = load_document(&options.cwd, options.file.as_deref(), warn)?;
     let root = paths::parent_dir(&excuse_path).to_string();
     let cwd = options.cwd.as_str();
-
-    let bytes = std::fs::read(&excuse_path).map_err(|source| {
-        if source.kind() == std::io::ErrorKind::NotFound {
-            Error::ExcuseFileMissing {
-                path: excuse_path.clone(),
-            }
-        } else {
-            Error::ExcuseFileUnreadable {
-                path: excuse_path.clone(),
-                source,
-            }
-        }
-    })?;
-    let document = parse_document(&bytes).map_err(|source| Error::ExcuseFileInvalid {
-        path: excuse_path.clone(),
-        source,
-    })?;
-
-    for key in &document.frontmatter.unknown_keys {
-        warn(Warning::UnknownFrontmatterKey { key: key.clone() });
-    }
 
     let config = &document.frontmatter.config;
     let coverage = load_coverage(&root, config)?;
@@ -217,11 +196,37 @@ pub fn check(
     })
 }
 
-fn locate_excuse_file(options: &CheckOptions) -> Result<String, DiscoveryError> {
-    match &options.file {
-        Some(file) => Ok(paths::resolve(&options.cwd, file)),
-        None => paths::find_excuse_file(&options.cwd),
+pub(crate) fn load_document(
+    cwd: &str,
+    file: Option<&str>,
+    warn: &mut dyn FnMut(Warning),
+) -> Result<(String, Document), Error> {
+    let excuse_path = match file {
+        Some(file) => paths::resolve(cwd, file),
+        None => paths::find_excuse_file(cwd)?,
+    };
+
+    let bytes = std::fs::read(&excuse_path).map_err(|source| {
+        if source.kind() == std::io::ErrorKind::NotFound {
+            Error::ExcuseFileMissing {
+                path: excuse_path.clone(),
+            }
+        } else {
+            Error::ExcuseFileUnreadable {
+                path: excuse_path.clone(),
+                source,
+            }
+        }
+    })?;
+    let document = parse_document(&bytes).map_err(|source| Error::ExcuseFileInvalid {
+        path: excuse_path.clone(),
+        source,
+    })?;
+
+    for key in &document.frontmatter.unknown_keys {
+        warn(Warning::UnknownFrontmatterKey { key: key.clone() });
     }
+    Ok((excuse_path, document))
 }
 
 fn make_entry_ref(cwd: &str, commented: &CommentedEntry, resolved: &str) -> EntryRef {
