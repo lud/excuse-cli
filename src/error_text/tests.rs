@@ -404,3 +404,477 @@ mod review_additions {
         );
     }
 }
+
+mod add_errors {
+    use super::*;
+    use crate::add::{AddProblem, AddProblemKind, OtherRange};
+    use crate::check::OtherEntry;
+
+    // A problem as the core builds it: the range of an absolute path, written
+    // as `range` text too.
+    fn problem(range: &str, path: &str, lines: (u32, u32), kind: AddProblemKind) -> AddProblem {
+        AddProblem {
+            range: range.to_string(),
+            path: path.to_string(),
+            start: lines.0,
+            end: lines.1,
+            kind,
+        }
+    }
+
+    fn in_proj(relative: &str, lines: (u32, u32), kind: AddProblemKind) -> AddProblem {
+        let path = abs(relative);
+        let range = if lines.0 == lines.1 {
+            format!("{path}:{}", lines.0)
+        } else {
+            format!("{path}:{}-{}", lines.0, lines.1)
+        };
+        problem(&range, &path, lines, kind)
+    }
+
+    fn refused(problems: Vec<AddProblem>) -> Error {
+        Error::AddRefused {
+            path: abs("test-excuses.txt"),
+            problems,
+        }
+    }
+
+    fn overlap(line: u32, range: &str) -> AddProblemKind {
+        AddProblemKind::Overlap {
+            other: OtherEntry {
+                line,
+                range: range.to_string(),
+            },
+        }
+    }
+
+    fn overlap_in_request(range: &str) -> AddProblemKind {
+        AddProblemKind::OverlapInRequest {
+            other: OtherRange {
+                range: range.to_string(),
+            },
+        }
+    }
+
+    // The lines after the first one, for a refusal rendered from `CWD`.
+    fn problem_lines(problems: Vec<AddProblem>) -> String {
+        let count = problems.len();
+        let text = render_error(&refused(problems), CWD);
+        let noun = if count == 1 { "problem" } else { "problems" };
+        let first = format!(
+            "error: cannot add to the excuse file test-excuses.txt: the request has {count} {noun}\n"
+        );
+        match text.strip_prefix(&first) {
+            Some(rest) => rest.to_string(),
+            None => panic!("unexpected first line:\n{text}"),
+        }
+    }
+
+    #[test]
+    fn unwritable_excuse_file() {
+        assert_eq!(
+            render_error(
+                &Error::ExcuseFileUnwritable {
+                    path: abs("test-excuses.txt"),
+                    source: io_error()
+                },
+                CWD
+            ),
+            "error: cannot write the excuse file test-excuses.txt\n  caused by: permission denied\n"
+        );
+        assert_eq!(
+            render_error(
+                &Error::ExcuseFileUnwritable {
+                    path: abs("test-excuses.txt"),
+                    source: io_error()
+                },
+                &abs("lib/deep")
+            ),
+            "error: cannot write the excuse file ../../test-excuses.txt\n  caused by: permission denied\n"
+        );
+    }
+
+    #[test]
+    fn refusal_from_the_spec() {
+        let error = refused(vec![
+            in_proj(
+                "lib/a.ex",
+                (3, 3),
+                AddProblemKind::Covered { covered: vec![3] },
+            ),
+            in_proj("lib/a.ex", (10, 12), overlap(15, &abs("lib/a.ex:12"))),
+        ]);
+        assert_eq!(
+            render_error(&error, CWD),
+            "error: cannot add to the excuse file test-excuses.txt: the request has 2 problems\n\
+             \x20 lib/a.ex:3: covered lines: 3\n\
+             \x20 lib/a.ex:10-12: overlaps the entry lib/a.ex:12 at line 15\n"
+        );
+    }
+
+    #[test]
+    fn a_single_problem() {
+        assert_eq!(
+            render_error(
+                &refused(vec![in_proj("lib/a.ex", (3, 3), AddProblemKind::Blank)]),
+                CWD
+            ),
+            "error: cannot add to the excuse file test-excuses.txt: the request has 1 problem\n\
+             \x20 lib/a.ex:3: only blank lines\n"
+        );
+    }
+
+    #[test]
+    fn text_of_each_kind() {
+        assert_eq!(
+            problem_lines(vec![
+                problem(
+                    "/home/user/other/a.ex:3",
+                    "/home/user/other/a.ex",
+                    (3, 3),
+                    AddProblemKind::OutsideRoot
+                ),
+                in_proj("lib", (1, 1), AddProblemKind::NotAFile),
+                in_proj("lib/gone.ex", (2, 4), AddProblemKind::MissingFile),
+                in_proj(
+                    "lib/a.ex",
+                    (40, 50),
+                    AddProblemKind::PastEndOfFile { file_lines: 4 }
+                ),
+                in_proj("lib/a.ex", (5, 5), AddProblemKind::Blank),
+                in_proj(
+                    "lib/a.ex",
+                    (1, 9),
+                    AddProblemKind::Covered {
+                        covered: vec![1, 3, 5, 6, 7, 9]
+                    }
+                ),
+                in_proj("lib/a.ex", (7, 7), AddProblemKind::NothingToExcuse),
+                in_proj("lib/a.ex", (10, 12), overlap(15, &abs("lib/a.ex:12"))),
+                in_proj(
+                    "lib/a.ex",
+                    (20, 22),
+                    overlap_in_request(&abs("lib/a.ex:21"))
+                ),
+            ]),
+            "  ../other/a.ex:3: outside the directory of the excuse file\n\
+             \x20 lib:1: not a file\n\
+             \x20 lib/gone.ex:2-4: no such file\n\
+             \x20 lib/a.ex:40-50: past the end of the file, which has 4 lines\n\
+             \x20 lib/a.ex:5: only blank lines\n\
+             \x20 lib/a.ex:1-9: covered lines: 1, 3, 5-7, 9\n\
+             \x20 lib/a.ex:7: no uncovered line to excuse\n\
+             \x20 lib/a.ex:10-12: overlaps the entry lib/a.ex:12 at line 15\n\
+             \x20 lib/a.ex:20-22: overlaps lib/a.ex:21, also in the request\n"
+        );
+    }
+
+    #[test]
+    fn file_line_counts() {
+        assert_eq!(
+            problem_lines(vec![
+                in_proj(
+                    "lib/a.ex",
+                    (2, 2),
+                    AddProblemKind::PastEndOfFile { file_lines: 1 }
+                ),
+                in_proj(
+                    "lib/empty.ex",
+                    (1, 1),
+                    AddProblemKind::PastEndOfFile { file_lines: 0 }
+                ),
+            ]),
+            "  lib/a.ex:2: past the end of the file, which has 1 line\n\
+             \x20 lib/empty.ex:1: past the end of the file, which has 0 lines\n"
+        );
+    }
+
+    #[test]
+    fn covered_lines() {
+        assert_eq!(
+            problem_lines(vec![
+                in_proj(
+                    "lib/a.ex",
+                    (1, 4),
+                    AddProblemKind::Covered {
+                        covered: vec![1, 2, 3, 4]
+                    }
+                ),
+                in_proj(
+                    "lib/a.ex",
+                    (10, 14),
+                    AddProblemKind::Covered {
+                        covered: vec![10, 12, 14]
+                    }
+                ),
+                in_proj(
+                    "lib/big.ex",
+                    (4294967294, 4294967295),
+                    AddProblemKind::Covered {
+                        covered: vec![4294967294, 4294967295]
+                    }
+                ),
+            ]),
+            "  lib/a.ex:1-4: covered lines: 1-4\n\
+             \x20 lib/a.ex:10-14: covered lines: 10, 12, 14\n\
+             \x20 lib/big.ex:4294967294-4294967295: covered lines: 4294967294-4294967295\n"
+        );
+    }
+
+    #[test]
+    fn every_problem_is_printed_in_order() {
+        let problems: Vec<AddProblem> = (1..=200)
+            .rev()
+            .map(|line| in_proj("lib/a.ex", (line, line), AddProblemKind::Blank))
+            .collect();
+        let text = render_error(&refused(problems), CWD);
+        assert_eq!(text.lines().count(), 201);
+        assert!(
+            text.starts_with(
+                "error: cannot add to the excuse file test-excuses.txt: the request has 200 problems\n  lib/a.ex:200: only blank lines\n"
+            ),
+            "{text}"
+        );
+        assert!(text.ends_with("  lib/a.ex:1: only blank lines\n"), "{text}");
+        assert!(!text.contains("other problem"), "{text}");
+    }
+
+    #[test]
+    fn paths_relative_to_a_subdirectory() {
+        let error = refused(vec![
+            in_proj("lib/a.ex", (3, 3), AddProblemKind::NothingToExcuse),
+            in_proj("lib/a.ex", (10, 12), overlap(15, &abs("lib/b.ex:12"))),
+            in_proj("doc/a.ex", (1, 2), overlap_in_request(&abs("lib/a.ex:2"))),
+        ]);
+        assert_eq!(
+            render_error(&error, &abs("lib")),
+            "error: cannot add to the excuse file ../test-excuses.txt: the request has 3 problems\n\
+             \x20 a.ex:3: no uncovered line to excuse\n\
+             \x20 a.ex:10-12: overlaps the entry b.ex:12 at line 15\n\
+             \x20 ../doc/a.ex:1-2: overlaps a.ex:2, also in the request\n"
+        );
+    }
+
+    #[test]
+    fn quotes_follow_the_relative_path() {
+        // Only the directory of the excuse file needs quotes: the relative
+        // ranges are written without them, and a path with a space inside the
+        // project gets them.
+        let cwd = "/home/user/my proj";
+        let error = Error::AddRefused {
+            path: format!("{cwd}/test-excuses.txt"),
+            problems: vec![
+                problem(
+                    "\"/home/user/my proj/lib/a.ex\":3",
+                    "/home/user/my proj/lib/a.ex",
+                    (3, 3),
+                    overlap(6, "\"/home/user/my proj/lib/a.ex\":2-3"),
+                ),
+                problem(
+                    "\"/home/user/my proj/lib/my file.ex\":1",
+                    "/home/user/my proj/lib/my file.ex",
+                    (1, 1),
+                    overlap_in_request("\"/home/user/my proj/lib/c#.ex\":1"),
+                ),
+            ],
+        };
+        assert_eq!(
+            render_error(&error, cwd),
+            "error: cannot add to the excuse file test-excuses.txt: the request has 2 problems\n\
+             \x20 lib/a.ex:3: overlaps the entry lib/a.ex:2-3 at line 6\n\
+             \x20 \"lib/my file.ex\":1: overlaps \"lib/c#.ex\":1, also in the request\n"
+        );
+    }
+
+    #[test]
+    fn path_with_a_quote_and_a_backslash() {
+        let error = refused(vec![problem(
+            "\"/home/user/proj/lib/say \\\"hi\\\".ex\":2",
+            "/home/user/proj/lib/say \"hi\".ex",
+            (2, 2),
+            AddProblemKind::MissingFile,
+        )]);
+        assert_eq!(
+            render_error(&error, CWD),
+            "error: cannot add to the excuse file test-excuses.txt: the request has 1 problem\n\
+             \x20 \"lib/say \\\"hi\\\".ex\":2: no such file\n"
+        );
+    }
+
+    #[test]
+    fn excuse_file_named_with_the_file_option() {
+        let error = Error::AddRefused {
+            path: abs("config/mes excuses été.txt"),
+            problems: vec![in_proj("lib/a.ex", (3, 3), AddProblemKind::Blank)],
+        };
+        assert_eq!(
+            render_error(&error, CWD),
+            "error: cannot add to the excuse file config/mes excuses été.txt: the request has 1 problem\n\
+             \x20 lib/a.ex:3: only blank lines\n"
+        );
+    }
+}
+
+mod rm_errors {
+    use super::*;
+    use crate::check::OtherEntry;
+    use crate::rm::RangeNotFound;
+
+    fn range_text(path: &str, (start, end): (u32, u32)) -> String {
+        if start == end {
+            format!("{path}:{start}")
+        } else {
+            format!("{path}:{start}-{end}")
+        }
+    }
+
+    fn not_found(path: &str, lines: (u32, u32)) -> RangeNotFound {
+        RangeNotFound::NotFound {
+            range: range_text(path, lines),
+            path: path.to_string(),
+            start: lines.0,
+            end: lines.1,
+        }
+    }
+
+    fn overlap(path: &str, lines: (u32, u32), entries: &[(u32, &str)]) -> RangeNotFound {
+        RangeNotFound::Overlap {
+            range: range_text(path, lines),
+            path: path.to_string(),
+            start: lines.0,
+            end: lines.1,
+            entries: entries
+                .iter()
+                .map(|(line, range)| OtherEntry {
+                    line: *line,
+                    range: range.to_string(),
+                })
+                .collect(),
+        }
+    }
+
+    fn refused(problems: Vec<RangeNotFound>) -> Error {
+        Error::RmRefused {
+            path: abs("test-excuses.txt"),
+            problems,
+        }
+    }
+
+    #[test]
+    fn refusal_from_the_spec() {
+        let error = refused(vec![
+            not_found(&abs("lib/b.ex"), (7, 7)),
+            overlap(&abs("lib/a.ex"), (2, 2), &[(6, &abs("lib/a.ex:2-3"))]),
+        ]);
+        assert_eq!(
+            render_error(&error, CWD),
+            "error: cannot remove from the excuse file test-excuses.txt: the request has 2 problems\n\
+             \x20 lib/b.ex:7: no entry at this range\n\
+             \x20 lib/a.ex:2: no entry at this range, overlaps the entry lib/a.ex:2-3 at line 6\n"
+        );
+    }
+
+    #[test]
+    fn a_single_problem() {
+        assert_eq!(
+            render_error(&refused(vec![not_found(&abs("lib/b.ex"), (7, 9))]), CWD),
+            "error: cannot remove from the excuse file test-excuses.txt: the request has 1 problem\n\
+             \x20 lib/b.ex:7-9: no entry at this range\n"
+        );
+    }
+
+    #[test]
+    fn overlap_of_several_entries() {
+        let error = refused(vec![overlap(
+            &abs("lib/a.ex"),
+            (2, 5),
+            &[
+                (6, &abs("lib/a.ex:2-3")),
+                (7, &abs("lib/a.ex:5")),
+                (12, &abs("lib/a.ex:1-9")),
+            ],
+        )]);
+        assert_eq!(
+            render_error(&error, CWD),
+            "error: cannot remove from the excuse file test-excuses.txt: the request has 1 problem\n\
+             \x20 lib/a.ex:2-5: no entry at this range, overlaps the entries lib/a.ex:2-3 at line 6, lib/a.ex:5 at line 7, lib/a.ex:1-9 at line 12\n"
+        );
+    }
+
+    #[test]
+    fn paths_relative_to_a_subdirectory() {
+        let error = refused(vec![
+            not_found(&abs("lib/b.ex"), (7, 7)),
+            not_found("/home/user/other/c.ex", (1, 1)),
+            overlap(&abs("doc/a.ex"), (2, 2), &[(6, &abs("doc/a.ex:2-3"))]),
+        ]);
+        assert_eq!(
+            render_error(&error, &abs("lib")),
+            "error: cannot remove from the excuse file ../test-excuses.txt: the request has 3 problems\n\
+             \x20 b.ex:7: no entry at this range\n\
+             \x20 ../../other/c.ex:1: no entry at this range\n\
+             \x20 ../doc/a.ex:2: no entry at this range, overlaps the entry ../doc/a.ex:2-3 at line 6\n"
+        );
+    }
+
+    #[test]
+    fn quotes_follow_the_relative_path() {
+        let cwd = "/home/user/my proj";
+        let error = Error::RmRefused {
+            path: format!("{cwd}/test-excuses.txt"),
+            problems: vec![
+                RangeNotFound::Overlap {
+                    range: "\"/home/user/my proj/lib/a.ex\":3".to_string(),
+                    path: "/home/user/my proj/lib/a.ex".to_string(),
+                    start: 3,
+                    end: 3,
+                    entries: vec![OtherEntry {
+                        line: 6,
+                        range: "\"/home/user/my proj/lib/a.ex\":2-3".to_string(),
+                    }],
+                },
+                RangeNotFound::NotFound {
+                    range: "\"/home/user/my proj/lib/c#.ex\":1".to_string(),
+                    path: "/home/user/my proj/lib/c#.ex".to_string(),
+                    start: 1,
+                    end: 1,
+                },
+            ],
+        };
+        assert_eq!(
+            render_error(&error, cwd),
+            "error: cannot remove from the excuse file test-excuses.txt: the request has 2 problems\n\
+             \x20 lib/a.ex:3: no entry at this range, overlaps the entry lib/a.ex:2-3 at line 6\n\
+             \x20 \"lib/c#.ex\":1: no entry at this range\n"
+        );
+    }
+
+    #[test]
+    fn range_with_a_trailing_slash() {
+        assert_eq!(
+            render_error(&refused(vec![not_found(&abs("lib/"), (2, 2))]), CWD),
+            "error: cannot remove from the excuse file test-excuses.txt: the request has 1 problem\n\
+             \x20 lib/:2: no entry at this range\n"
+        );
+    }
+
+    #[test]
+    fn every_problem_is_printed_in_order() {
+        let problems: Vec<RangeNotFound> = (1..=200)
+            .rev()
+            .map(|line| not_found(&abs("lib/a.ex"), (line, line)))
+            .collect();
+        let text = render_error(&refused(problems), CWD);
+        assert_eq!(text.lines().count(), 201);
+        assert!(
+            text.starts_with(
+                "error: cannot remove from the excuse file test-excuses.txt: the request has 200 problems\n  lib/a.ex:200: no entry at this range\n"
+            ),
+            "{text}"
+        );
+        assert!(
+            text.ends_with("  lib/a.ex:1: no entry at this range\n"),
+            "{text}"
+        );
+    }
+}

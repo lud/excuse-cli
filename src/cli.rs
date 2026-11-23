@@ -4,11 +4,15 @@ use std::io::Write;
 use clap::error::ErrorKind;
 use clap::{Parser, Subcommand, ValueEnum};
 
+use crate::add::{AddOptions, add};
+use crate::add_text::render_add;
 use crate::check::{CheckOptions, check};
 use crate::check_text::render_check;
 use crate::error::Error;
 use crate::error_text::render_error;
 use crate::exit_codes::{CANNOT_RUN, OK};
+use crate::rm::{RmOptions, rm};
+use crate::rm_text::render_rm;
 
 #[derive(Parser)]
 #[command(name = "excuse", version)]
@@ -30,6 +34,18 @@ enum Format {
 #[derive(Subcommand)]
 enum Command {
     Check,
+    Add {
+        #[arg(required = true, value_name = "RANGE... REASON")]
+        arguments: Vec<String>,
+        #[arg(long)]
+        force: bool,
+    },
+    Rm {
+        #[arg(required = true, value_name = "RANGE")]
+        ranges: Vec<String>,
+        #[arg(long)]
+        if_exists: bool,
+    },
 }
 
 #[derive(serde::Serialize)]
@@ -73,28 +89,74 @@ where
         return report_error(&Error::CurrentDirUnavailable, "", json, stderr);
     };
 
-    let Command::Check = cli.command;
-    let options = CheckOptions {
-        cwd: cwd.clone(),
-        file: cli.file,
-    };
     let mut warn = |warning| {
         if !json {
             let _ = writeln!(stderr, "warning: {warning}");
         }
     };
-    match check(&options, &mut warn) {
-        Ok(response) => {
-            if json {
-                if let Ok(text) = serde_json::to_string(&response) {
-                    let _ = writeln!(stdout, "{text}");
-                }
-            } else {
-                let _ = write!(stdout, "{}", render_check(&response));
-            }
-            response.status.exit_code()
+    let result = match cli.command {
+        Command::Check => {
+            let options = CheckOptions {
+                cwd: cwd.clone(),
+                file: cli.file,
+            };
+            check(&options, &mut warn).map(|response| {
+                (
+                    response.status.exit_code(),
+                    encode(&response, json, render_check),
+                )
+            })
+        }
+        Command::Add {
+            mut arguments,
+            force,
+        } => {
+            let reason = arguments.pop().unwrap_or_default();
+            let options = AddOptions {
+                cwd: cwd.clone(),
+                file: cli.file,
+                ranges: arguments,
+                reason,
+                force,
+            };
+            add(&options, &mut warn).map(|response| {
+                (
+                    response.status.exit_code(),
+                    encode(&response, json, render_add),
+                )
+            })
+        }
+        Command::Rm { ranges, if_exists } => {
+            let options = RmOptions {
+                cwd: cwd.clone(),
+                file: cli.file,
+                ranges,
+                if_exists,
+            };
+            rm(&options, &mut warn).map(|response| {
+                (
+                    response.status.exit_code(),
+                    encode(&response, json, render_rm),
+                )
+            })
+        }
+    };
+    match result {
+        Ok((code, output)) => {
+            let _ = write!(stdout, "{output}");
+            code
         }
         Err(error) => report_error(&error, &cwd, json, stderr),
+    }
+}
+
+fn encode<T: serde::Serialize>(response: &T, json: bool, render: fn(&T) -> String) -> String {
+    if json {
+        serde_json::to_string(response)
+            .map(|text| format!("{text}\n"))
+            .unwrap_or_default()
+    } else {
+        render(response)
     }
 }
 

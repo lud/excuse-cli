@@ -96,7 +96,7 @@ fn coverage_problem_text(text: &mut String, problem: &CoverageProblemReport) {
     }
 }
 
-fn covered_ranges(lines: &[u32]) -> String {
+pub(crate) fn covered_ranges(lines: &[u32]) -> String {
     let mut parts: Vec<String> = Vec::new();
     let mut index = 0;
     while index < lines.len() {

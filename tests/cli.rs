@@ -207,3 +207,78 @@ mod current_directory_that_is_not_utf8 {
         assert!(stderr(&output).contains("--nope"), "{}", stderr(&output));
     }
 }
+
+#[test]
+fn add_writes_the_entry_and_exits_with_0() {
+    let tmp = project("");
+    let output = excuse(tmp.path(), &["add", "lib/a.ex:2-3", "a reason"]);
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert_eq!(
+        stdout(&output),
+        "status: ok\n\
+         excuse_file: test-excuses.txt\n\
+         added: 1\n\
+         \x20 - range: lib/a.ex:2-3\n\
+         \x20   reason: a reason\n"
+    );
+    assert_eq!(stderr(&output), "");
+    assert_eq!(
+        fs::read_to_string(tmp.path().join("test-excuses.txt")).expect("reading the excuses"),
+        format!("{FRONTMATTER}\nlib/a.ex:2-3 {A_B} a reason\n")
+    );
+
+    let output = excuse(tmp.path(), &["check"]);
+    assert_eq!(output.status.code(), Some(0), "{}", stdout(&output));
+}
+
+#[test]
+fn refused_add_exits_with_2() {
+    let tmp = project("");
+    let output = excuse(&tmp.path().join("lib"), &["add", "a.ex:1", "a reason"]);
+    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(stdout(&output), "");
+    assert_eq!(
+        stderr(&output),
+        "error: cannot add to the excuse file ../test-excuses.txt: the request has 1 problem\n\
+         \x20 a.ex:1: covered lines: 1\n"
+    );
+    assert_eq!(
+        fs::read_to_string(tmp.path().join("test-excuses.txt")).expect("reading the excuses"),
+        FRONTMATTER
+    );
+}
+
+#[test]
+fn rm_removes_the_entry_and_exits_with_0() {
+    let tmp = project(&format!("lib/a.ex:2-3 {A_B} a reason\n"));
+    let output = excuse(tmp.path(), &["rm", "lib/a.ex:2-3"]);
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert_eq!(
+        stdout(&output),
+        "status: ok\n\
+         excuse_file: test-excuses.txt\n\
+         removed: 1\n\
+         \x20 - entry: lib/a.ex:2-3\n\
+         \x20   line: 6\n\
+         \x20   reason: a reason\n\
+         skipped: 0\n"
+    );
+    assert_eq!(stderr(&output), "");
+    assert_eq!(
+        fs::read_to_string(tmp.path().join("test-excuses.txt")).expect("reading the excuses"),
+        FRONTMATTER
+    );
+}
+
+#[test]
+fn refused_rm_exits_with_2() {
+    let tmp = project("");
+    let output = excuse(&tmp.path().join("lib"), &["rm", "a.ex:1"]);
+    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(stdout(&output), "");
+    assert_eq!(
+        stderr(&output),
+        "error: cannot remove from the excuse file ../test-excuses.txt: the request has 1 problem\n\
+         \x20 a.ex:1: no entry at this range\n"
+    );
+}

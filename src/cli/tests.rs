@@ -605,3 +605,1077 @@ mod help_and_version {
         }
     }
 }
+
+mod add_command {
+    use super::*;
+    use crate::add::{AddOptions, AddResponse, add};
+    use crate::add_text::render_add;
+    use crate::test_support::Locked;
+
+    // Hash of the line `a`, established in the hasher tests.
+    const A: &str = "e6c632b61e96";
+
+    fn excuses(tmp: &TestDir) -> String {
+        std::fs::read_to_string(tmp.path("proj/test-excuses.txt")).expect("reading the excuses")
+    }
+
+    fn core_add(cwd: &str, ranges: &[&str], reason: &str) -> AddResponse {
+        let options = AddOptions {
+            cwd: cwd.to_string(),
+            file: None,
+            ranges: ranges.iter().map(|range| range.to_string()).collect(),
+            reason: reason.to_string(),
+            force: false,
+        };
+        add(&options, &mut |_| {}).expect("the core add")
+    }
+
+    fn assert_unchanged(tmp: &TestDir, excuses_before: &str) {
+        assert_eq!(excuses(tmp), format!("{FRONTMATTER}{excuses_before}"));
+    }
+
+    #[test]
+    fn add_in_text() {
+        let tmp = project("");
+        let output = excuse(&tmp.path("proj"), &["add", "lib/a.ex:2-3", "a reason"]);
+        assert_eq!(output.code, OK, "{}", output.stderr);
+        assert_eq!(
+            output.stdout,
+            "status: ok\n\
+             excuse_file: test-excuses.txt\n\
+             added: 1\n\
+             \x20 - range: lib/a.ex:2-3\n\
+             \x20   reason: a reason\n"
+        );
+        assert_eq!(output.stderr, "");
+        assert_eq!(
+            excuses(&tmp),
+            format!("{FRONTMATTER}\nlib/a.ex:2-3 {A_B} a reason\n")
+        );
+
+        let output = excuse(&tmp.path("proj"), &["check"]);
+        assert_eq!(output.code, OK, "{}", output.stdout);
+    }
+
+    #[test]
+    fn add_in_json() {
+        let tmp = project("");
+        let output = excuse(
+            &tmp.path("proj"),
+            &["add", "lib/a.ex:2-3", "a reason", "--format", "json"],
+        );
+        assert_eq!(output.code, OK, "{}", output.stderr);
+        assert_eq!(
+            json_line(&output.stdout),
+            json!({
+                "status": "ok",
+                "excuse_file": "test-excuses.txt",
+                "added": [{
+                    "range": "lib/a.ex:2-3",
+                    "path": "lib/a.ex",
+                    "start": 2,
+                    "end": 3,
+                    "hash": A_B,
+                    "reason": "a reason",
+                }],
+            })
+        );
+        assert_eq!(output.stderr, "");
+        assert_eq!(
+            excuses(&tmp),
+            format!("{FRONTMATTER}\nlib/a.ex:2-3 {A_B} a reason\n")
+        );
+    }
+
+    #[test]
+    fn output_is_the_rendering_of_the_core_response() {
+        let args = ["lib/a.ex:3", "lib/a.ex:2"];
+        let expected = core_add(&project("").path("proj"), &args, "a reason");
+
+        let tmp = project("");
+        let output = excuse(
+            &tmp.path("proj"),
+            &["add", "lib/a.ex:3", "lib/a.ex:2", "a reason"],
+        );
+        assert_eq!(output.stdout, render_add(&expected));
+
+        let tmp = project("");
+        let output = excuse(
+            &tmp.path("proj"),
+            &[
+                "--format",
+                "json",
+                "add",
+                "lib/a.ex:3",
+                "lib/a.ex:2",
+                "a reason",
+            ],
+        );
+        let encoded = serde_json::to_string(&expected).expect("encoding");
+        assert_eq!(output.stdout, format!("{encoded}\n"));
+    }
+
+    #[test]
+    fn several_ranges() {
+        let tmp = project("");
+        let output = excuse(
+            &tmp.path("proj"),
+            &["add", "lib/a.ex:3", "lib/a.ex:2", "a reason"],
+        );
+        assert_eq!(output.code, OK, "{}", output.stderr);
+        assert_eq!(
+            output.stdout,
+            "status: ok\n\
+             excuse_file: test-excuses.txt\n\
+             added: 2\n\
+             \x20 - range: lib/a.ex:3\n\
+             \x20   reason: a reason\n\
+             \x20 - range: lib/a.ex:2\n\
+             \x20   reason: a reason\n"
+        );
+        let written = excuses(&tmp);
+        assert!(
+            written.starts_with(&format!(
+                "{FRONTMATTER}\nlib/a.ex:2 {A} a reason\nlib/a.ex:3 "
+            )),
+            "{written}"
+        );
+        assert_eq!(excuse(&tmp.path("proj"), &["check"]).code, OK);
+    }
+
+    #[test]
+    fn reason_is_cleaned() {
+        let tmp = project("");
+        let output = excuse(
+            &tmp.path("proj"),
+            &["add", "lib/a.ex:2-3", "  Debug\nhelper\r\n "],
+        );
+        assert_eq!(output.code, OK, "{}", output.stderr);
+        assert!(
+            output.stdout.ends_with("    reason: Debug helper\n"),
+            "{}",
+            output.stdout
+        );
+        assert_eq!(
+            excuses(&tmp),
+            format!("{FRONTMATTER}\nlib/a.ex:2-3 {A_B} Debug helper\n")
+        );
+    }
+
+    #[test]
+    fn from_a_subdirectory() {
+        let tmp = project("");
+        let output = excuse(&tmp.path("proj/lib"), &["add", "a.ex:2-3", "a reason"]);
+        assert_eq!(output.code, OK, "{}", output.stderr);
+        assert_eq!(
+            output.stdout,
+            "status: ok\n\
+             excuse_file: ../test-excuses.txt\n\
+             added: 1\n\
+             \x20 - range: a.ex:2-3\n\
+             \x20   reason: a reason\n"
+        );
+        assert_eq!(
+            excuses(&tmp),
+            format!("{FRONTMATTER}\nlib/a.ex:2-3 {A_B} a reason\n")
+        );
+    }
+
+    #[test]
+    fn file_option_names_the_excuse_file_to_write() {
+        let tmp = project("");
+        tmp.file("proj/custom.txt", FRONTMATTER);
+        let output = excuse(
+            &tmp.path("proj"),
+            &["add", "-f", "custom.txt", "lib/a.ex:2-3", "a reason"],
+        );
+        assert_eq!(output.code, OK, "{}", output.stderr);
+        assert!(
+            output.stdout.contains("excuse_file: custom.txt\n"),
+            "{}",
+            output.stdout
+        );
+        assert_eq!(
+            std::fs::read_to_string(tmp.path("proj/custom.txt")).expect("reading custom.txt"),
+            format!("{FRONTMATTER}\nlib/a.ex:2-3 {A_B} a reason\n")
+        );
+        assert_unchanged(&tmp, "");
+    }
+
+    #[test]
+    fn options_before_between_and_after_the_arguments() {
+        for args in [
+            &["add", "--force", "lib/a.ex:2-3", "a reason"][..],
+            &["add", "lib/a.ex:2-3", "--force", "a reason"][..],
+            &["add", "lib/a.ex:2-3", "a reason", "--force"][..],
+            &["add", "lib/a.ex:2-3", "--format", "text", "a reason"][..],
+            &[
+                "add",
+                "lib/a.ex:2-3",
+                "a reason",
+                "--file",
+                "test-excuses.txt",
+            ][..],
+            &[
+                "--format",
+                "text",
+                "add",
+                "lib/a.ex:2-3",
+                "a reason",
+                "--force",
+            ][..],
+        ] {
+            let tmp = project("");
+            let output = excuse(&tmp.path("proj"), args);
+            assert_eq!(output.code, OK, "args {args:?}: {}", output.stderr);
+            assert!(
+                output
+                    .stdout
+                    .ends_with("  - range: lib/a.ex:2-3\n    reason: a reason\n"),
+                "args {args:?}: {}",
+                output.stdout
+            );
+            assert_eq!(
+                excuses(&tmp),
+                format!("{FRONTMATTER}\nlib/a.ex:2-3 {A_B} a reason\n"),
+                "args {args:?}"
+            );
+        }
+
+        for args in [
+            &["add", "lib/a.ex:2-3", "--format=json", "a reason"][..],
+            &[
+                "add",
+                "lib/a.ex:2-3",
+                "a reason",
+                "--format",
+                "json",
+                "--force",
+            ][..],
+        ] {
+            let tmp = project("");
+            let output = excuse(&tmp.path("proj"), args);
+            assert_eq!(output.code, OK, "args {args:?}: {}", output.stderr);
+            assert_eq!(
+                json_line(&output.stdout)["added"][0]["reason"],
+                "a reason",
+                "args {args:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn force_skips_the_report() {
+        let tmp = project("");
+        std::fs::remove_file(tmp.path("proj/cover/lcov.info")).expect("removing the report");
+        let output = excuse(&tmp.path("proj"), &["add", "lib/a.ex:2-3", "a reason"]);
+        assert_eq!(output.code, CANNOT_RUN);
+        assert_eq!(output.stdout, "");
+        assert_eq!(
+            output.stderr,
+            "error: coverage report cover/lcov.info not found\n"
+        );
+        assert_unchanged(&tmp, "");
+
+        let output = excuse(
+            &tmp.path("proj"),
+            &["add", "--force", "lib/a.ex:2-3", "a reason"],
+        );
+        assert_eq!(output.code, OK, "{}", output.stderr);
+        assert_eq!(
+            excuses(&tmp),
+            format!("{FRONTMATTER}\nlib/a.ex:2-3 {A_B} a reason\n")
+        );
+    }
+
+    #[test]
+    fn force_accepts_a_covered_line() {
+        let tmp = project("");
+        let output = excuse(&tmp.path("proj"), &["add", "lib/a.ex:1", "a reason"]);
+        assert_eq!(output.code, CANNOT_RUN);
+        assert_unchanged(&tmp, "");
+
+        let output = excuse(
+            &tmp.path("proj"),
+            &["add", "lib/a.ex:1", "a reason", "--force"],
+        );
+        assert_eq!(output.code, OK, "{}", output.stderr);
+        let written = excuses(&tmp);
+        assert!(
+            written.starts_with(&format!("{FRONTMATTER}\nlib/a.ex:1 ")),
+            "{written}"
+        );
+    }
+
+    #[test]
+    fn arguments_starting_with_a_dash_come_after_a_separator() {
+        let tmp = project("");
+        let output = excuse(&tmp.path("proj"), &["add", "lib/a.ex:2-3", "-x legacy"]);
+        assert_eq!(output.code, CANNOT_RUN);
+        assert_eq!(output.stdout, "");
+        assert!(output.stderr.contains("-x"), "{}", output.stderr);
+        assert_unchanged(&tmp, "");
+
+        for (args, reason) in [
+            (&["add", "--", "lib/a.ex:2-3", "-x legacy"][..], "-x legacy"),
+            (&["add", "lib/a.ex:2-3", "--", "-- legacy"][..], "-- legacy"),
+            (&["add", "--force", "--", "lib/a.ex:2-3", "-"][..], "-"),
+        ] {
+            let tmp = project("");
+            let output = excuse(&tmp.path("proj"), args);
+            assert_eq!(output.code, OK, "args {args:?}: {}", output.stderr);
+            assert_eq!(
+                excuses(&tmp),
+                format!("{FRONTMATTER}\nlib/a.ex:2-3 {A_B} {reason}\n"),
+                "args {args:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn checks_of_the_core_on_the_arguments() {
+        let tmp = project("");
+        for (args, message) in [
+            (
+                &["add", "lib/a.ex:2"][..],
+                "the reason is missing: the last argument `lib/a.ex:2` is a range",
+            ),
+            (&["add", "a reason"][..], "at least one range is required"),
+            (
+                &["add", "--force", "a reason"][..],
+                "at least one range is required",
+            ),
+            (
+                &["add", "lib/a.ex:2", "Debug", "helper"][..],
+                "invalid range `Debug`: invalid block reference",
+            ),
+            (
+                &["add", "lib/a.ex:0", "a reason"][..],
+                "invalid range `lib/a.ex:0`: invalid line number",
+            ),
+            (&["add", "lib/a.ex:2", " \n "][..], "the reason is empty"),
+        ] {
+            let output = excuse(&tmp.path("proj"), args);
+            assert_eq!(output.code, CANNOT_RUN, "args {args:?}");
+            assert_eq!(output.stdout, "", "args {args:?}");
+            assert_eq!(
+                output.stderr,
+                format!("error: {message}\n"),
+                "args {args:?}"
+            );
+
+            let mut json_args = args.to_vec();
+            json_args.extend_from_slice(&["--format", "json"]);
+            let output = excuse(&tmp.path("proj"), &json_args);
+            assert_eq!(output.code, CANNOT_RUN, "args {args:?}");
+            assert_eq!(output.stdout, "", "args {args:?}");
+            assert_eq!(
+                json_line(&output.stderr),
+                json!({"error": {
+                    "code": "invalid_arguments",
+                    "message": message,
+                    "details": {},
+                }}),
+                "args {args:?}"
+            );
+        }
+        assert_unchanged(&tmp, "");
+    }
+
+    #[test]
+    fn checks_of_the_core_on_the_arguments_come_before_the_excuse_file_is_looked_for() {
+        let tmp = TestDir::new();
+        let output = excuse(&tmp.dir("empty"), &["add", "lib/a.ex:2"]);
+        assert_eq!(output.code, CANNOT_RUN);
+        assert_eq!(
+            output.stderr,
+            "error: the reason is missing: the last argument `lib/a.ex:2` is a range\n"
+        );
+    }
+
+    #[test]
+    fn refusal_in_text() {
+        let tmp = excused_project();
+        let output = excuse(
+            &tmp.path("proj"),
+            &["add", "lib/a.ex:3", "lib/a.ex:1", "a reason"],
+        );
+        assert_eq!(output.code, CANNOT_RUN);
+        assert_eq!(output.stdout, "");
+        assert_eq!(
+            output.stderr,
+            "error: cannot add to the excuse file test-excuses.txt: the request has 2 problems\n\
+             \x20 lib/a.ex:3: overlaps the entry lib/a.ex:2-3 at line 6\n\
+             \x20 lib/a.ex:1: covered lines: 1\n"
+        );
+        assert_unchanged(&tmp, &format!("lib/a.ex:2-3 {A_B} a reason\n"));
+    }
+
+    #[test]
+    fn refusal_from_a_subdirectory() {
+        let tmp = excused_project();
+        let output = excuse(
+            &tmp.path("proj/lib"),
+            &[
+                "add",
+                "a.ex:3",
+                "../lib/a.ex:1",
+                "../other/a.ex:1",
+                "a reason",
+            ],
+        );
+        assert_eq!(output.code, CANNOT_RUN);
+        assert_eq!(output.stdout, "");
+        assert_eq!(
+            output.stderr,
+            "error: cannot add to the excuse file ../test-excuses.txt: the request has 3 problems\n\
+             \x20 a.ex:3: overlaps the entry a.ex:2-3 at line 6\n\
+             \x20 a.ex:1: covered lines: 1\n\
+             \x20 ../other/a.ex:1: no such file\n"
+        );
+    }
+
+    #[test]
+    fn refusal_in_json() {
+        let tmp = excused_project();
+        let root = tmp.path("proj");
+        let output = excuse(
+            &root,
+            &[
+                "add",
+                "lib/a.ex:3",
+                "lib/a.ex:1",
+                "a reason",
+                "--format",
+                "json",
+            ],
+        );
+        assert_eq!(output.code, CANNOT_RUN);
+        assert_eq!(output.stdout, "");
+        assert_eq!(
+            json_line(&output.stderr),
+            json!({"error": {
+                "code": "add_refused",
+                "message": format!(
+                    "cannot add to the excuse file {root}/test-excuses.txt: the request has 2 problems"
+                ),
+                "details": {
+                    "path": format!("{root}/test-excuses.txt"),
+                    "problems": [
+                        {
+                            "kind": "overlap",
+                            "range": format!("{root}/lib/a.ex:3"),
+                            "path": format!("{root}/lib/a.ex"),
+                            "start": 3,
+                            "end": 3,
+                            "other": {"line": 6, "range": format!("{root}/lib/a.ex:2-3")},
+                        },
+                        {
+                            "kind": "covered",
+                            "range": format!("{root}/lib/a.ex:1"),
+                            "path": format!("{root}/lib/a.ex"),
+                            "start": 1,
+                            "end": 1,
+                            "covered": [1],
+                        },
+                    ],
+                },
+            }})
+        );
+    }
+
+    #[test]
+    fn unwritable_excuse_file() {
+        let tmp = project("");
+        let _locked = Locked::read_only(&tmp.path("proj/test-excuses.txt"));
+        let output = excuse(&tmp.path("proj"), &["add", "lib/a.ex:2-3", "a reason"]);
+        assert_eq!(output.code, CANNOT_RUN);
+        assert_eq!(output.stdout, "");
+        assert_eq!(
+            output.stderr,
+            "error: cannot write the excuse file test-excuses.txt\n  caused by: permission denied\n"
+        );
+
+        let output = excuse(
+            &tmp.path("proj"),
+            &["add", "lib/a.ex:2-3", "a reason", "--format", "json"],
+        );
+        assert_eq!(output.code, CANNOT_RUN);
+        assert_eq!(output.stdout, "");
+        let value = json_line(&output.stderr);
+        assert_eq!(value["error"]["code"], "excuse_file_unwritable");
+        assert_eq!(
+            value["error"]["details"]["path"],
+            tmp.path("proj/test-excuses.txt")
+        );
+        assert_unchanged(&tmp, "");
+    }
+
+    #[test]
+    fn warnings_come_before_the_response_in_text_only() {
+        let frontmatter = "+++\nversion = 1\ncolour = true\nformat = \"lcov\"\nreport = \"cover/lcov.info\"\n+++\n";
+        for json in [false, true] {
+            let tmp = project("");
+            tmp.file("proj/test-excuses.txt", frontmatter);
+            let mut args = vec!["add", "lib/a.ex:2-3", "a reason"];
+            if json {
+                args.extend_from_slice(&["--format", "json"]);
+            }
+            let output = excuse(&tmp.path("proj"), &args);
+            assert_eq!(output.code, OK, "{}", output.stderr);
+            if json {
+                assert_eq!(output.stderr, "");
+                assert_eq!(json_line(&output.stdout)["status"], "ok");
+            } else {
+                assert_eq!(
+                    output.stderr,
+                    "warning: unknown key `colour` in the frontmatter of the excuse file\n"
+                );
+                assert!(
+                    output.stdout.starts_with("status: ok\n"),
+                    "{}",
+                    output.stdout
+                );
+            }
+        }
+    }
+}
+
+mod add_argument_errors {
+    use super::*;
+
+    fn assert_usage_error(args: &[&str]) {
+        let tmp = project("");
+        let output = excuse(&tmp.path("proj"), args);
+        assert_eq!(output.code, CANNOT_RUN, "args {args:?}");
+        assert_eq!(output.stdout, "", "args {args:?}");
+        assert!(!output.stderr.is_empty(), "args {args:?}");
+        assert!(
+            !output.stderr.contains("test-excuses.txt"),
+            "args {args:?}: {}",
+            output.stderr
+        );
+        assert!(
+            serde_json::from_str::<Value>(&output.stderr).is_err(),
+            "args {args:?}: expected text, got {}",
+            output.stderr
+        );
+        assert_eq!(
+            std::fs::read_to_string(tmp.path("proj/test-excuses.txt")).expect("reading"),
+            FRONTMATTER,
+            "args {args:?}"
+        );
+    }
+
+    fn assert_json_usage_error(args: &[&str]) {
+        let tmp = TestDir::new();
+        let output = excuse(&tmp.dir("empty"), args);
+        assert_eq!(output.code, CANNOT_RUN, "args {args:?}");
+        assert_eq!(output.stdout, "", "args {args:?}");
+        let value = json_line(&output.stderr);
+        assert_eq!(value["error"]["code"], "invalid_arguments", "args {args:?}");
+        assert_eq!(value["error"]["details"], json!({}), "args {args:?}");
+    }
+
+    #[test]
+    fn no_argument() {
+        assert_usage_error(&["add"]);
+        assert_usage_error(&["add", "--force"]);
+        assert_usage_error(&["add", "--"]);
+        assert_json_usage_error(&["add", "--format", "json"]);
+        assert_json_usage_error(&["--format=json", "add", "--force"]);
+    }
+
+    #[test]
+    fn no_argument_is_found_before_the_excuse_file_is_looked_for() {
+        let tmp = TestDir::new();
+        let output = excuse(&tmp.dir("empty"), &["add"]);
+        assert_eq!(output.code, CANNOT_RUN);
+        assert!(
+            !output.stderr.contains("test-excuses.txt"),
+            "{}",
+            output.stderr
+        );
+    }
+
+    #[test]
+    fn force_given_twice() {
+        assert_usage_error(&["add", "--force", "lib/a.ex:2-3", "--force", "a reason"]);
+        assert_usage_error(&["add", "--force", "--force", "lib/a.ex:2-3", "a reason"]);
+    }
+
+    #[test]
+    fn force_is_an_option_of_add_only() {
+        assert_usage_error(&["--force", "add", "lib/a.ex:2-3", "a reason"]);
+        assert_usage_error(&["check", "--force"]);
+    }
+
+    #[test]
+    fn unknown_option() {
+        assert_usage_error(&["add", "--nope", "lib/a.ex:2-3", "a reason"]);
+        assert_usage_error(&["add", "lib/a.ex:2-3", "a reason", "-n"]);
+        assert_json_usage_error(&[
+            "add",
+            "lib/a.ex:2-3",
+            "a reason",
+            "--nope",
+            "--format",
+            "json",
+        ]);
+    }
+
+    #[test]
+    fn help_of_add() {
+        for args in [
+            &["add", "--help"][..],
+            &["help", "add"][..],
+            &["add", "-h"][..],
+        ] {
+            let tmp = TestDir::new();
+            let output = excuse(&tmp.dir("empty"), args);
+            assert_eq!(output.code, OK, "args {args:?}");
+            assert_eq!(output.stderr, "", "args {args:?}");
+            let help = output.stdout;
+            assert!(help.contains("Usage:"), "{help}");
+            assert!(help.contains("excuse add"), "{help}");
+            assert!(help.contains("--force"), "{help}");
+            assert!(help.contains("--format"), "{help}");
+        }
+
+        let tmp = TestDir::new();
+        let output = excuse(&tmp.dir("empty"), &["--help"]);
+        assert!(output.stdout.contains("add"), "{}", output.stdout);
+    }
+}
+
+mod rm_command {
+    use super::*;
+    use crate::rm::{RmOptions, RmResponse, rm};
+    use crate::rm_text::render_rm;
+    use crate::test_support::Locked;
+
+    const H: &str = "111111111111";
+
+    fn excuses(tmp: &TestDir) -> String {
+        std::fs::read_to_string(tmp.path("proj/test-excuses.txt")).expect("reading the excuses")
+    }
+
+    fn core_rm(cwd: &str, ranges: &[&str], if_exists: bool) -> RmResponse {
+        let options = RmOptions {
+            cwd: cwd.to_string(),
+            file: None,
+            ranges: ranges.iter().map(|range| range.to_string()).collect(),
+            if_exists,
+        };
+        rm(&options, &mut |_| {}).expect("the core rm")
+    }
+
+    fn commented_project() -> TestDir {
+        project(&format!(
+            "# Legacy parser helpers\nlib/a.ex:2-3 {A_B} Debug helper\nlib/b.ex:4 {H} Unreachable\n"
+        ))
+    }
+
+    #[test]
+    fn rm_in_text() {
+        let tmp = commented_project();
+        let output = excuse(&tmp.path("proj"), &["rm", "lib/a.ex:2-3"]);
+        assert_eq!(output.code, OK, "{}", output.stderr);
+        assert_eq!(
+            output.stdout,
+            "status: ok\n\
+             excuse_file: test-excuses.txt\n\
+             removed: 1\n\
+             \x20 - entry: lib/a.ex:2-3\n\
+             \x20   line: 7\n\
+             \x20   reason: Debug helper\n\
+             \x20   comments: moved above lib/b.ex:4, to review\n\
+             \x20     # Legacy parser helpers\n\
+             skipped: 0\n"
+        );
+        assert_eq!(output.stderr, "");
+        assert_eq!(
+            excuses(&tmp),
+            format!("{FRONTMATTER}\n# Legacy parser helpers\nlib/b.ex:4 {H} Unreachable\n")
+        );
+    }
+
+    #[test]
+    fn rm_in_json() {
+        let tmp = commented_project();
+        let output = excuse(
+            &tmp.path("proj"),
+            &["rm", "lib/a.ex:2-3", "--format", "json"],
+        );
+        assert_eq!(output.code, OK, "{}", output.stderr);
+        assert_eq!(
+            json_line(&output.stdout),
+            json!({
+                "status": "ok",
+                "excuse_file": "test-excuses.txt",
+                "removed": [{
+                    "line": 7,
+                    "range": "lib/a.ex:2-3",
+                    "path": "lib/a.ex",
+                    "start": 2,
+                    "end": 3,
+                    "hash": A_B,
+                    "reason": "Debug helper",
+                    "comments": ["# Legacy parser helpers"],
+                    "comments_moved_to": {"kind": "entry", "range": "lib/b.ex:4",
+                                          "path": "lib/b.ex", "start": 4, "end": 4},
+                }],
+                "skipped": [],
+            })
+        );
+        assert_eq!(output.stderr, "");
+    }
+
+    #[test]
+    fn output_is_the_rendering_of_the_core_response() {
+        let args = ["lib/b.ex:4", "lib/a.ex:2-3", "lib/z.ex:1"];
+        let expected = core_rm(&commented_project().path("proj"), &args, true);
+
+        let tmp = commented_project();
+        let output = excuse(
+            &tmp.path("proj"),
+            &[
+                "rm",
+                "--if-exists",
+                "lib/b.ex:4",
+                "lib/a.ex:2-3",
+                "lib/z.ex:1",
+            ],
+        );
+        assert_eq!(output.code, OK, "{}", output.stderr);
+        assert_eq!(output.stdout, render_rm(&expected));
+
+        let tmp = commented_project();
+        let output = excuse(
+            &tmp.path("proj"),
+            &[
+                "--format",
+                "json",
+                "rm",
+                "lib/b.ex:4",
+                "lib/a.ex:2-3",
+                "lib/z.ex:1",
+                "--if-exists",
+            ],
+        );
+        let encoded = serde_json::to_string(&expected).expect("encoding");
+        assert_eq!(output.stdout, format!("{encoded}\n"));
+    }
+
+    #[test]
+    fn from_a_subdirectory() {
+        let tmp = excused_project();
+        let output = excuse(&tmp.path("proj/lib"), &["rm", "a.ex:2-3"]);
+        assert_eq!(output.code, OK, "{}", output.stderr);
+        assert_eq!(
+            output.stdout,
+            "status: ok\n\
+             excuse_file: ../test-excuses.txt\n\
+             removed: 1\n\
+             \x20 - entry: a.ex:2-3\n\
+             \x20   line: 6\n\
+             \x20   reason: a reason\n\
+             skipped: 0\n"
+        );
+        assert_eq!(excuses(&tmp), FRONTMATTER);
+    }
+
+    #[test]
+    fn if_exists_skips_ranges_not_found() {
+        let tmp = excused_project();
+        let output = excuse(
+            &tmp.path("proj"),
+            &["rm", "lib/a.ex:9", "--if-exists", "lib/a.ex:3"],
+        );
+        assert_eq!(output.code, OK, "{}", output.stderr);
+        assert_eq!(
+            output.stdout,
+            "status: ok\n\
+             excuse_file: test-excuses.txt\n\
+             removed: 0\n\
+             skipped: 2\n\
+             \x20 - kind: not_found\n\
+             \x20   range: lib/a.ex:9\n\
+             \x20 - kind: overlap\n\
+             \x20   range: lib/a.ex:3\n\
+             \x20   entries: lib/a.ex:2-3 at line 6\n"
+        );
+        assert_eq!(
+            excuses(&tmp),
+            format!("{FRONTMATTER}lib/a.ex:2-3 {A_B} a reason\n")
+        );
+    }
+
+    #[test]
+    fn refusal_in_text() {
+        let tmp = excused_project();
+        let output = excuse(
+            &tmp.path("proj"),
+            &["rm", "lib/a.ex:9", "lib/a.ex:3", "lib/a.ex:2-3"],
+        );
+        assert_eq!(output.code, CANNOT_RUN);
+        assert_eq!(output.stdout, "");
+        assert_eq!(
+            output.stderr,
+            "error: cannot remove from the excuse file test-excuses.txt: the request has 2 problems\n\
+             \x20 lib/a.ex:9: no entry at this range\n\
+             \x20 lib/a.ex:3: no entry at this range, overlaps the entry lib/a.ex:2-3 at line 6\n"
+        );
+        assert_eq!(
+            excuses(&tmp),
+            format!("{FRONTMATTER}lib/a.ex:2-3 {A_B} a reason\n")
+        );
+    }
+
+    #[test]
+    fn refusal_from_a_subdirectory() {
+        let tmp = excused_project();
+        let output = excuse(&tmp.path("proj/lib"), &["rm", "a.ex:3", "../other.ex:1"]);
+        assert_eq!(output.code, CANNOT_RUN);
+        assert_eq!(
+            output.stderr,
+            "error: cannot remove from the excuse file ../test-excuses.txt: the request has 2 problems\n\
+             \x20 a.ex:3: no entry at this range, overlaps the entry a.ex:2-3 at line 6\n\
+             \x20 ../other.ex:1: no entry at this range\n"
+        );
+    }
+
+    #[test]
+    fn refusal_in_json() {
+        let tmp = excused_project();
+        let root = tmp.path("proj");
+        let output = excuse(&root, &["rm", "lib/a.ex:3", "--format=json"]);
+        assert_eq!(output.code, CANNOT_RUN);
+        assert_eq!(output.stdout, "");
+        assert_eq!(
+            json_line(&output.stderr),
+            json!({"error": {
+                "code": "rm_refused",
+                "message": format!(
+                    "cannot remove from the excuse file {root}/test-excuses.txt: the request has 1 problem"
+                ),
+                "details": {
+                    "path": format!("{root}/test-excuses.txt"),
+                    "problems": [{
+                        "kind": "overlap",
+                        "range": format!("{root}/lib/a.ex:3"),
+                        "path": format!("{root}/lib/a.ex"),
+                        "start": 3,
+                        "end": 3,
+                        "entries": [{"line": 6, "range": format!("{root}/lib/a.ex:2-3")}],
+                    }],
+                },
+            }})
+        );
+    }
+
+    #[test]
+    fn no_coverage_report_is_needed() {
+        let tmp = excused_project();
+        std::fs::remove_file(tmp.path("proj/cover/lcov.info")).expect("removing the report");
+        let output = excuse(&tmp.path("proj"), &["rm", "lib/a.ex:2-3"]);
+        assert_eq!(output.code, OK, "{}", output.stderr);
+        assert_eq!(excuses(&tmp), FRONTMATTER);
+    }
+
+    #[test]
+    fn file_option_names_the_excuse_file_to_write() {
+        let tmp = excused_project();
+        tmp.file(
+            "proj/custom.txt",
+            format!("{FRONTMATTER}lib/a.ex:2-3 {A_B} custom\n"),
+        );
+        let output = excuse(
+            &tmp.path("proj"),
+            &["rm", "lib/a.ex:2-3", "-f", "custom.txt"],
+        );
+        assert_eq!(output.code, OK, "{}", output.stderr);
+        assert!(
+            output.stdout.contains("excuse_file: custom.txt\n"),
+            "{}",
+            output.stdout
+        );
+        assert_eq!(
+            std::fs::read_to_string(tmp.path("proj/custom.txt")).expect("reading custom.txt"),
+            FRONTMATTER
+        );
+        assert_eq!(
+            excuses(&tmp),
+            format!("{FRONTMATTER}lib/a.ex:2-3 {A_B} a reason\n")
+        );
+    }
+
+    #[test]
+    fn invalid_range() {
+        let tmp = excused_project();
+        let output = excuse(&tmp.path("proj"), &["rm", "lib/a.ex:2-3", "lib/a.ex:0"]);
+        assert_eq!(output.code, CANNOT_RUN);
+        assert_eq!(output.stdout, "");
+        assert_eq!(
+            output.stderr,
+            "error: invalid range `lib/a.ex:0`: invalid line number\n"
+        );
+        assert_eq!(
+            excuses(&tmp),
+            format!("{FRONTMATTER}lib/a.ex:2-3 {A_B} a reason\n")
+        );
+    }
+
+    #[test]
+    fn range_starting_with_a_dash_comes_after_a_separator() {
+        let tmp = project(&format!("-x.ex:1 {H} dash\n"));
+        let output = excuse(&tmp.path("proj"), &["rm", "-x.ex:1"]);
+        assert_eq!(output.code, CANNOT_RUN);
+        assert_eq!(output.stdout, "");
+        assert!(output.stderr.contains("-x"), "{}", output.stderr);
+
+        let output = excuse(&tmp.path("proj"), &["rm", "--", "-x.ex:1"]);
+        assert_eq!(output.code, OK, "{}", output.stderr);
+        assert_eq!(excuses(&tmp), FRONTMATTER);
+    }
+
+    #[test]
+    fn unwritable_excuse_file() {
+        let tmp = excused_project();
+        let _locked = Locked::read_only(&tmp.path("proj/test-excuses.txt"));
+        let output = excuse(&tmp.path("proj"), &["rm", "lib/a.ex:2-3"]);
+        assert_eq!(output.code, CANNOT_RUN);
+        assert_eq!(output.stdout, "");
+        assert_eq!(
+            output.stderr,
+            "error: cannot write the excuse file test-excuses.txt\n  caused by: permission denied\n"
+        );
+    }
+
+    #[test]
+    fn warnings_come_before_the_response_in_text_only() {
+        let frontmatter = "+++\nversion = 1\ncolour = true\n+++\n";
+        for json in [false, true] {
+            let tmp = project("");
+            tmp.file(
+                "proj/test-excuses.txt",
+                format!("{frontmatter}lib/a.ex:2-3 {A_B} r\n"),
+            );
+            let mut args = vec!["rm", "lib/a.ex:2-3"];
+            if json {
+                args.push("--format=json");
+            }
+            let output = excuse(&tmp.path("proj"), &args);
+            assert_eq!(output.code, OK, "{}", output.stderr);
+            if json {
+                assert_eq!(output.stderr, "");
+                assert_eq!(json_line(&output.stdout)["status"], "ok");
+            } else {
+                assert_eq!(
+                    output.stderr,
+                    "warning: unknown key `colour` in the frontmatter of the excuse file\n"
+                );
+                assert!(
+                    output.stdout.starts_with("status: ok\n"),
+                    "{}",
+                    output.stdout
+                );
+            }
+        }
+    }
+}
+
+mod rm_argument_errors {
+    use super::*;
+
+    fn assert_usage_error(args: &[&str]) {
+        let tmp = excused_project();
+        let output = excuse(&tmp.path("proj"), args);
+        assert_eq!(output.code, CANNOT_RUN, "args {args:?}");
+        assert_eq!(output.stdout, "", "args {args:?}");
+        assert!(!output.stderr.is_empty(), "args {args:?}");
+        assert!(
+            serde_json::from_str::<Value>(&output.stderr).is_err(),
+            "args {args:?}: expected text, got {}",
+            output.stderr
+        );
+        assert_eq!(
+            std::fs::read_to_string(tmp.path("proj/test-excuses.txt")).expect("reading"),
+            format!("{FRONTMATTER}lib/a.ex:2-3 {A_B} a reason\n"),
+            "args {args:?}"
+        );
+    }
+
+    fn assert_json_usage_error(args: &[&str]) {
+        let tmp = TestDir::new();
+        let output = excuse(&tmp.dir("empty"), args);
+        assert_eq!(output.code, CANNOT_RUN, "args {args:?}");
+        assert_eq!(output.stdout, "", "args {args:?}");
+        let value = json_line(&output.stderr);
+        assert_eq!(value["error"]["code"], "invalid_arguments", "args {args:?}");
+        assert_eq!(value["error"]["details"], json!({}), "args {args:?}");
+    }
+
+    #[test]
+    fn no_range() {
+        assert_usage_error(&["rm"]);
+        assert_usage_error(&["rm", "--if-exists"]);
+        assert_usage_error(&["rm", "--"]);
+        assert_json_usage_error(&["rm", "--format", "json"]);
+        assert_json_usage_error(&["--format=json", "rm", "--if-exists"]);
+    }
+
+    #[test]
+    fn no_range_is_found_before_the_excuse_file_is_looked_for() {
+        let tmp = TestDir::new();
+        let output = excuse(&tmp.dir("empty"), &["rm"]);
+        assert_eq!(output.code, CANNOT_RUN);
+        assert!(
+            !output.stderr.contains("test-excuses.txt"),
+            "{}",
+            output.stderr
+        );
+    }
+
+    #[test]
+    fn if_exists_given_twice() {
+        assert_usage_error(&["rm", "--if-exists", "lib/a.ex:2-3", "--if-exists"]);
+    }
+
+    #[test]
+    fn options_of_other_commands() {
+        assert_usage_error(&["rm", "--force", "lib/a.ex:2-3"]);
+        assert_usage_error(&["add", "--if-exists", "lib/a.ex:2-3", "a reason"]);
+        assert_usage_error(&["check", "--if-exists"]);
+        assert_usage_error(&["--if-exists", "rm", "lib/a.ex:2-3"]);
+    }
+
+    #[test]
+    fn unknown_option() {
+        assert_usage_error(&["rm", "--nope", "lib/a.ex:2-3"]);
+        assert_json_usage_error(&["rm", "lib/a.ex:2-3", "--nope", "--format", "json"]);
+    }
+
+    #[test]
+    fn help_of_rm() {
+        for args in [
+            &["rm", "--help"][..],
+            &["help", "rm"][..],
+            &["rm", "-h"][..],
+        ] {
+            let tmp = TestDir::new();
+            let output = excuse(&tmp.dir("empty"), args);
+            assert_eq!(output.code, OK, "args {args:?}");
+            assert_eq!(output.stderr, "", "args {args:?}");
+            let help = output.stdout;
+            assert!(help.contains("Usage:"), "{help}");
+            assert!(help.contains("excuse rm"), "{help}");
+            assert!(help.contains("--if-exists"), "{help}");
+            assert!(help.contains("--format"), "{help}");
+        }
+
+        let tmp = TestDir::new();
+        let output = excuse(&tmp.dir("empty"), &["--help"]);
+        assert!(output.stdout.contains("rm"), "{}", output.stdout);
+    }
+}

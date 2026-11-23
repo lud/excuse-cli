@@ -1,12 +1,11 @@
 use std::collections::HashMap;
 
-use crate::atomic_write::write_if_changed;
-use crate::check::{OtherEntry, load_document};
+use crate::check::{OtherEntry, Requested, load_document, parse_requested_ranges, write_document};
 use crate::coverage_model::{Coverage, LineState};
 use crate::coverage_report::load_coverage;
 use crate::entry_checks::{Source, read_source};
 use crate::error::Error;
-use crate::excuse_document::{CommentedEntry, format_document};
+use crate::excuse_document::CommentedEntry;
 use crate::excuse_entry::Entry;
 use crate::excuse_formatter::format_path;
 use crate::excuse_parser::parse_raw_block_ref;
@@ -109,12 +108,6 @@ impl AddProblemKind {
     }
 }
 
-struct Requested {
-    resolved: String,
-    start: u32,
-    end: u32,
-}
-
 pub fn add(options: &AddOptions, warn: &mut dyn FnMut(Warning)) -> Result<AddResponse, Error> {
     let (requested, reason) = parse_arguments(options)?;
     let cwd = options.cwd.as_str();
@@ -207,12 +200,7 @@ pub fn add(options: &AddOptions, warn: &mut dyn FnMut(Warning)) -> Result<AddRes
         });
     }
 
-    write_if_changed(&excuse_path, format_document(&document).as_bytes()).map_err(|error| {
-        Error::ExcuseFileUnwritable {
-            path: excuse_path.clone(),
-            source: error.source,
-        }
-    })?;
+    write_document(&excuse_path, &document)?;
 
     Ok(AddResponse {
         status: Status::Ok,
@@ -230,19 +218,7 @@ fn parse_arguments(options: &AddOptions) -> Result<(Vec<Requested>, String), Err
             options.reason
         )));
     }
-    if options.ranges.is_empty() {
-        return Err(invalid("at least one range is required".to_string()));
-    }
-    let mut requested = Vec::new();
-    for raw in &options.ranges {
-        let (path, start, end) = parse_raw_block_ref(raw)
-            .map_err(|error| invalid(format!("invalid range `{raw}`: {error}")))?;
-        requested.push(Requested {
-            resolved: paths::resolve(&options.cwd, &path),
-            start,
-            end,
-        });
-    }
+    let requested = parse_requested_ranges(&options.cwd, &options.ranges)?;
     if options.reason.trim().is_empty() {
         return Err(invalid("the reason is empty".to_string()));
     }

@@ -1,9 +1,11 @@
+use crate::atomic_write::write_if_changed;
 use crate::coverage_comparison::{self, CoverageProblem, ExcusedRange};
 use crate::coverage_report::load_coverage;
 use crate::entry_checks::{self, EntryProblem};
 use crate::error::Error;
-use crate::excuse_document::{CommentedEntry, Document, parse_document};
+use crate::excuse_document::{CommentedEntry, Document, format_document, parse_document};
 use crate::excuse_formatter::format_path;
+use crate::excuse_parser::parse_raw_block_ref;
 use crate::exit_codes::Status;
 use crate::paths;
 use crate::warning::Warning;
@@ -229,7 +231,43 @@ pub(crate) fn load_document(
     Ok((excuse_path, document))
 }
 
-fn make_entry_ref(cwd: &str, commented: &CommentedEntry, resolved: &str) -> EntryRef {
+pub(crate) struct Requested {
+    pub(crate) resolved: String,
+    pub(crate) start: u32,
+    pub(crate) end: u32,
+}
+
+pub(crate) fn parse_requested_ranges(
+    cwd: &str,
+    ranges: &[String],
+) -> Result<Vec<Requested>, Error> {
+    let invalid = |message: String| Error::InvalidArguments { message };
+    if ranges.is_empty() {
+        return Err(invalid("at least one range is required".to_string()));
+    }
+    let mut requested = Vec::new();
+    for raw in ranges {
+        let (path, start, end) = parse_raw_block_ref(raw)
+            .map_err(|error| invalid(format!("invalid range `{raw}`: {error}")))?;
+        requested.push(Requested {
+            resolved: paths::resolve(cwd, &path),
+            start,
+            end,
+        });
+    }
+    Ok(requested)
+}
+
+pub(crate) fn write_document(excuse_path: &str, document: &Document) -> Result<(), Error> {
+    write_if_changed(excuse_path, format_document(document).as_bytes())
+        .map(|_| ())
+        .map_err(|error| Error::ExcuseFileUnwritable {
+            path: excuse_path.to_string(),
+            source: error.source,
+        })
+}
+
+pub(crate) fn make_entry_ref(cwd: &str, commented: &CommentedEntry, resolved: &str) -> EntryRef {
     let entry = &commented.entry;
     let path = paths::relative(cwd, resolved);
     let (start, end) = entry.range();
