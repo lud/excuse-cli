@@ -41,12 +41,19 @@ pub(crate) enum Source {
 }
 
 pub(crate) fn check_entries(root: &str, entries: &[Entry]) -> Result<EntryChecks, EntryCheckError> {
+    check_entries_with_sources(root, entries).map(|(checks, _)| checks)
+}
+
+pub(crate) fn check_entries_with_sources(
+    root: &str,
+    entries: &[Entry],
+) -> Result<(EntryChecks, HashMap<String, Source>), EntryCheckError> {
     let paths: Vec<String> = entries
         .iter()
         .map(|entry| paths::resolve(root, entry.path()))
         .collect();
 
-    let mut sources: HashMap<&str, Source> = HashMap::new();
+    let mut sources: HashMap<String, Source> = HashMap::new();
     let mut own_problems: Vec<Option<EntryProblem>> = Vec::with_capacity(entries.len());
     for (index, entry) in entries.iter().enumerate() {
         let path = paths[index].as_str();
@@ -56,7 +63,7 @@ pub(crate) fn check_entries(root: &str, entries: &[Entry]) -> Result<EntryChecks
             Some(EntryProblem::NotAFile { entry: index })
         } else {
             if !sources.contains_key(path) {
-                sources.insert(path, read_source(path)?);
+                sources.insert(path.to_string(), read_source(path)?);
             }
             match &sources[path] {
                 Source::Missing => Some(EntryProblem::MissingFile { entry: index }),
@@ -83,11 +90,12 @@ pub(crate) fn check_entries(root: &str, entries: &[Entry]) -> Result<EntryChecks
         }
     }
 
-    Ok(EntryChecks {
+    let checks = EntryChecks {
         paths,
         problems,
         sound,
-    })
+    };
+    Ok((checks, sources))
 }
 
 fn lines_problem(lines: &LineSet, entry: &Entry, index: usize) -> Option<EntryProblem> {

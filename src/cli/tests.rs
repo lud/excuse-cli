@@ -2180,3 +2180,349 @@ mod rehash_argument_errors {
         assert!(output.stdout.contains("rehash"), "{}", output.stdout);
     }
 }
+
+mod relocate_command {
+    use super::*;
+    use crate::relocate::{RelocateOptions, relocate};
+    use crate::relocate_text::render_relocate;
+    use crate::test_support::Locked;
+
+    const GONE: &str = "000000000000";
+
+    fn excuses(tmp: &TestDir) -> String {
+        std::fs::read_to_string(tmp.path("proj/test-excuses.txt")).expect("reading the excuses")
+    }
+
+    fn moved_project() -> TestDir {
+        project(&format!("lib/a.ex:1-2 {A_B} Debug helper\n"))
+    }
+
+    fn unresolved_project() -> TestDir {
+        let tmp = project(&format!(
+            "lib/a.ex:1-2 {A_B} Debug helper\nlib/gone.ex:1 {GONE} Unreachable\n"
+        ));
+        tmp.file("proj/lib/gone.ex", "z\n");
+        tmp
+    }
+
+    #[test]
+    fn relocate_in_text() {
+        let tmp = moved_project();
+        let output = excuse(&tmp.path("proj"), &["relocate"]);
+        assert_eq!(output.code, OK, "{}", output.stderr);
+        assert_eq!(
+            output.stdout,
+            "status: ok\n\
+             excuse_file: test-excuses.txt\n\
+             moved: 1\n\
+             \x20 - entry: lib/a.ex:2-3\n\
+             \x20   line: 6\n\
+             \x20   reason: Debug helper\n\
+             \x20   previous_range: lib/a.ex:1-2\n\
+             unresolved: 0\n"
+        );
+        assert_eq!(output.stderr, "");
+        assert_eq!(
+            excuses(&tmp),
+            format!("{FRONTMATTER}\nlib/a.ex:2-3 {A_B} Debug helper\n")
+        );
+    }
+
+    #[test]
+    fn relocate_in_json() {
+        let tmp = moved_project();
+        let output = excuse(&tmp.path("proj"), &["relocate", "--format", "json"]);
+        assert_eq!(output.code, OK, "{}", output.stderr);
+        assert_eq!(
+            json_line(&output.stdout),
+            json!({
+                "status": "ok",
+                "excuse_file": "test-excuses.txt",
+                "moved": [{
+                    "line": 6,
+                    "range": "lib/a.ex:2-3",
+                    "path": "lib/a.ex",
+                    "start": 2,
+                    "end": 3,
+                    "hash": A_B,
+                    "reason": "Debug helper",
+                    "previous_range": "lib/a.ex:1-2",
+                }],
+                "unresolved": [],
+            })
+        );
+        assert_eq!(output.stderr, "");
+    }
+
+    #[test]
+    fn unresolved_entries_are_problems() {
+        let tmp = unresolved_project();
+        let output = excuse(&tmp.path("proj"), &["relocate"]);
+        assert_eq!(output.code, PROBLEMS_FOUND, "{}", output.stderr);
+        assert_eq!(
+            output.stdout,
+            "status: problems_found\n\
+             excuse_file: test-excuses.txt\n\
+             moved: 1\n\
+             \x20 - entry: lib/a.ex:2-3\n\
+             \x20   line: 6\n\
+             \x20   reason: Debug helper\n\
+             \x20   previous_range: lib/a.ex:1-2\n\
+             unresolved: 1\n\
+             \x20 - kind: no_match\n\
+             \x20   entry: lib/gone.ex:1\n\
+             \x20   line: 7\n\
+             \x20   reason: Unreachable\n"
+        );
+        assert_eq!(output.stderr, "");
+        assert_eq!(
+            excuses(&tmp),
+            format!(
+                "{FRONTMATTER}\nlib/a.ex:2-3 {A_B} Debug helper\nlib/gone.ex:1 {GONE} Unreachable\n"
+            )
+        );
+    }
+
+    #[test]
+    fn unresolved_entries_in_json() {
+        let tmp = unresolved_project();
+        let output = excuse(&tmp.path("proj"), &["--format=json", "relocate"]);
+        assert_eq!(output.code, PROBLEMS_FOUND, "{}", output.stderr);
+        let value = json_line(&output.stdout);
+        assert_eq!(value["status"], "problems_found");
+        assert_eq!(
+            value["unresolved"],
+            json!([{"kind": "no_match", "entry": {
+                "line": 7, "range": "lib/gone.ex:1", "path": "lib/gone.ex", "start": 1,
+                "end": 1, "hash": GONE, "reason": "Unreachable"}}])
+        );
+    }
+
+    #[test]
+    fn output_is_the_rendering_of_the_core_response() {
+        let expected = relocate(
+            &RelocateOptions {
+                cwd: unresolved_project().path("proj"),
+                file: None,
+            },
+            &mut |_| {},
+        )
+        .expect("the core relocate");
+
+        let tmp = unresolved_project();
+        let output = excuse(&tmp.path("proj"), &["relocate"]);
+        assert_eq!(output.stdout, render_relocate(&expected));
+
+        let tmp = unresolved_project();
+        let output = excuse(&tmp.path("proj"), &["relocate", "--format", "json"]);
+        let encoded = serde_json::to_string(&expected).expect("encoding");
+        assert_eq!(output.stdout, format!("{encoded}\n"));
+    }
+
+    #[test]
+    fn the_limit_of_the_frontmatter_applies_to_the_text() {
+        let tmp = project("");
+        tmp.file(
+            "proj/test-excuses.txt",
+            format!(
+                "+++\nversion = 1\nmax_entry_problems_shown = 1\n+++\nlib/gone.ex:1 {GONE} one\nlib/gone.ex:2 {GONE} two\n"
+            ),
+        );
+        tmp.file("proj/lib/gone.ex", "z\nw\n");
+        let output = excuse(&tmp.path("proj"), &["relocate"]);
+        assert_eq!(output.code, PROBLEMS_FOUND, "{}", output.stderr);
+        assert!(
+            output.stdout.ends_with(
+                "unresolved: 2\n  - kind: no_match\n    entry: lib/gone.ex:1\n    line: 5\n    reason: one\n  and 1 other problem\n"
+            ),
+            "{}",
+            output.stdout
+        );
+
+        let output = excuse(&tmp.path("proj"), &["relocate", "--format", "json"]);
+        assert_eq!(
+            json_line(&output.stdout)["unresolved"]
+                .as_array()
+                .map(Vec::len),
+            Some(2)
+        );
+    }
+
+    #[test]
+    fn from_a_subdirectory() {
+        let tmp = moved_project();
+        let output = excuse(&tmp.path("proj/lib"), &["relocate"]);
+        assert_eq!(output.code, OK, "{}", output.stderr);
+        assert_eq!(
+            output.stdout,
+            "status: ok\n\
+             excuse_file: ../test-excuses.txt\n\
+             moved: 1\n\
+             \x20 - entry: a.ex:2-3\n\
+             \x20   line: 6\n\
+             \x20   reason: Debug helper\n\
+             \x20   previous_range: a.ex:1-2\n\
+             unresolved: 0\n"
+        );
+    }
+
+    #[test]
+    fn file_option() {
+        let tmp = moved_project();
+        tmp.file("proj/config/a.ex", "y\na\nb\n");
+        tmp.file(
+            "proj/config/custom.txt",
+            format!("{FRONTMATTER}a.ex:1-2 {A_B} custom\n"),
+        );
+        let output = excuse(&tmp.path("proj"), &["relocate", "-f", "config/custom.txt"]);
+        assert_eq!(output.code, OK, "{}", output.stderr);
+        assert!(
+            output
+                .stdout
+                .starts_with("status: ok\nexcuse_file: config/custom.txt\nmoved: 1\n"),
+            "{}",
+            output.stdout
+        );
+        assert_eq!(
+            std::fs::read_to_string(tmp.path("proj/config/custom.txt")).expect("reading"),
+            format!("{FRONTMATTER}\na.ex:2-3 {A_B} custom\n")
+        );
+        assert_eq!(
+            excuses(&tmp),
+            format!("{FRONTMATTER}lib/a.ex:1-2 {A_B} Debug helper\n")
+        );
+    }
+
+    #[test]
+    fn no_coverage_report_is_needed() {
+        let tmp = TestDir::new();
+        tmp.file("proj/lib/a.ex", "x\na\nb\n");
+        tmp.file(
+            "proj/test-excuses.txt",
+            format!("+++\nversion = 1\n+++\nlib/a.ex:1-2 {A_B} r\n"),
+        );
+        let output = excuse(&tmp.path("proj"), &["relocate"]);
+        assert_eq!(output.code, OK, "{}", output.stderr);
+    }
+
+    #[test]
+    fn unwritable_excuse_file() {
+        let tmp = moved_project();
+        let _locked = Locked::read_only(&tmp.path("proj/test-excuses.txt"));
+        let output = excuse(&tmp.path("proj"), &["relocate"]);
+        assert_eq!(output.code, CANNOT_RUN);
+        assert_eq!(output.stdout, "");
+        assert_eq!(
+            output.stderr,
+            "error: cannot write the excuse file test-excuses.txt\n  caused by: permission denied\n"
+        );
+    }
+
+    #[test]
+    fn warnings_come_before_the_response_in_text_only() {
+        let frontmatter = "+++\nversion = 1\ncolour = true\n+++\n";
+        for json in [false, true] {
+            let tmp = project("");
+            tmp.file(
+                "proj/test-excuses.txt",
+                format!("{frontmatter}lib/a.ex:1-2 {A_B} r\n"),
+            );
+            let mut args = vec!["relocate"];
+            if json {
+                args.push("--format=json");
+            }
+            let output = excuse(&tmp.path("proj"), &args);
+            assert_eq!(output.code, OK, "{}", output.stderr);
+            if json {
+                assert_eq!(output.stderr, "");
+                assert_eq!(json_line(&output.stdout)["status"], "ok");
+            } else {
+                assert_eq!(
+                    output.stderr,
+                    "warning: unknown key `colour` in the frontmatter of the excuse file\n"
+                );
+                assert!(
+                    output.stdout.starts_with("status: ok\n"),
+                    "{}",
+                    output.stdout
+                );
+            }
+        }
+    }
+}
+
+mod relocate_argument_errors {
+    use super::*;
+
+    fn assert_usage_error(args: &[&str]) {
+        let body = format!("lib/a.ex:1-2 {A_B} a reason\n");
+        let tmp = project(&body);
+        let output = excuse(&tmp.path("proj"), args);
+        assert_eq!(output.code, CANNOT_RUN, "args {args:?}");
+        assert_eq!(output.stdout, "", "args {args:?}");
+        assert!(!output.stderr.is_empty(), "args {args:?}");
+        assert!(
+            serde_json::from_str::<Value>(&output.stderr).is_err(),
+            "args {args:?}: expected text, got {}",
+            output.stderr
+        );
+        assert_eq!(
+            std::fs::read_to_string(tmp.path("proj/test-excuses.txt")).expect("reading"),
+            format!("{FRONTMATTER}{body}"),
+            "args {args:?}"
+        );
+    }
+
+    #[test]
+    fn no_argument_is_accepted() {
+        assert_usage_error(&["relocate", "lib/a.ex:1-2"]);
+        assert_usage_error(&["relocate", "--", "lib/a.ex:1-2"]);
+        assert_usage_error(&["relocate", "lib/a.ex"]);
+    }
+
+    #[test]
+    fn options_of_other_commands() {
+        assert_usage_error(&["relocate", "--no-check"]);
+        assert_usage_error(&["relocate", "--all"]);
+        assert_usage_error(&["relocate", "--in", "lib/a.ex"]);
+        assert_usage_error(&["relocate", "--force"]);
+        assert_usage_error(&["relocate", "--if-exists"]);
+    }
+
+    #[test]
+    fn unknown_option_in_json() {
+        let tmp = TestDir::new();
+        let output = excuse(
+            &tmp.dir("empty"),
+            &["relocate", "--nope", "--format", "json"],
+        );
+        assert_eq!(output.code, CANNOT_RUN);
+        assert_eq!(output.stdout, "");
+        let value = json_line(&output.stderr);
+        assert_eq!(value["error"]["code"], "invalid_arguments");
+        assert_eq!(value["error"]["details"], json!({}));
+    }
+
+    #[test]
+    fn help_of_relocate() {
+        for args in [
+            &["relocate", "--help"][..],
+            &["help", "relocate"][..],
+            &["relocate", "-h"][..],
+        ] {
+            let tmp = TestDir::new();
+            let output = excuse(&tmp.dir("empty"), args);
+            assert_eq!(output.code, OK, "args {args:?}");
+            assert_eq!(output.stderr, "", "args {args:?}");
+            let help = output.stdout;
+            assert!(help.contains("Usage:"), "{help}");
+            assert!(help.contains("excuse relocate"), "{help}");
+            assert!(help.contains("--format"), "{help}");
+            assert!(!help.contains("--no-check"), "{help}");
+        }
+
+        let tmp = TestDir::new();
+        let output = excuse(&tmp.dir("empty"), &["--help"]);
+        assert!(output.stdout.contains("relocate"), "{}", output.stdout);
+    }
+}

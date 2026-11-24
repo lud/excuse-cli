@@ -27,6 +27,10 @@ pub(crate) fn from_bytes(bytes: &[u8]) -> LineSet {
     LineSet(lines)
 }
 
+fn format_hash(hash: u64) -> String {
+    format!("{hash:016x}")[..12].to_string()
+}
+
 impl LineSet {
     pub(crate) fn line_count(&self) -> u32 {
         u32::try_from(self.0.len()).unwrap_or(u32::MAX)
@@ -36,8 +40,29 @@ impl LineSet {
         let lines = self
             .lines_in(range)
             .ok_or(RangeError::OutOfBoundsRange(range))?;
-        let hash = xxh3_64(&lines.join(&b'\n'));
-        Ok(format!("{hash:016x}")[..12].to_string())
+        Ok(format_hash(xxh3_64(&lines.join(&b'\n'))))
+    }
+
+    pub(crate) fn window_hashes(&self, len: u32) -> impl Iterator<Item = String> + '_ {
+        let count = self.line_count();
+        let windows = if len == 0 || len > count {
+            0
+        } else {
+            count - len + 1
+        };
+        let joined = self.0.join(&b'\n');
+        let mut starts = Vec::with_capacity(self.0.len() + 1);
+        let mut offset = 0;
+        for line in &self.0 {
+            starts.push(offset);
+            offset += line.len() + 1;
+        }
+        starts.push(offset);
+        (1..=windows).map(move |first| {
+            let from = starts[(first - 1) as usize];
+            let to = starts[(first - 1 + len) as usize] - 1;
+            format_hash(xxh3_64(&joined[from..to]))
+        })
     }
 
     pub(crate) fn is_blank_range(&self, range: (u32, u32)) -> bool {

@@ -521,3 +521,72 @@ mod line_count {
         assert_line_count("line\n".repeat(200_000).as_bytes(), 200_000);
     }
 }
+
+mod window_hashes {
+    use super::*;
+
+    fn windows(bytes: &[u8], len: u32) -> Vec<String> {
+        from_bytes(bytes).window_hashes(len).collect()
+    }
+
+    fn ranges(bytes: &[u8], len: u32) -> Vec<String> {
+        let count = from_bytes(bytes).line_count();
+        if len > count {
+            return Vec::new();
+        }
+        (1..=count - len + 1)
+            .map(|start| hash(bytes, (start, start + len - 1)))
+            .collect()
+    }
+
+    const FILES: &[&[u8]] = &[
+        b"a\nb\nc\nd\n",
+        b"a\nb\nc\nd",
+        b"\xEF\xBB\xBFa\r\nb  \r\n\tc\t\r\n",
+        b"\n\n  \n\nx\n\n",
+        b"a\n\nb\n\n\nc",
+        b"\xFF\xFE\nlast line without a newline",
+        b"\x0Bvertical tab\n \x0B\n",
+        b"only one line",
+        b"\n",
+    ];
+
+    #[test]
+    fn every_window_hashes_like_the_same_range() {
+        for bytes in FILES {
+            let count = from_bytes(bytes).line_count();
+            for len in 1..=count {
+                assert_eq!(
+                    windows(bytes, len),
+                    ranges(bytes, len),
+                    "{bytes:?}, {len} lines"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn known_hashes() {
+        assert_eq!(
+            windows(b"a\nb\na\nb\n", 2),
+            vec![
+                "c60f8ba575c1",
+                hash(b"b\na", (1, 2)).as_str(),
+                "c60f8ba575c1"
+            ]
+        );
+        assert_eq!(windows(b"x\na", 1)[1], "e6c632b61e96");
+    }
+
+    #[test]
+    fn no_window_longer_than_the_file() {
+        assert_eq!(windows(b"a\nb\n", 3), Vec::<String>::new());
+        assert_eq!(windows(b"", 1), Vec::<String>::new());
+        assert_eq!(windows(b"a\nb\n", u32::MAX), Vec::<String>::new());
+    }
+
+    #[test]
+    fn the_whole_file_is_one_window() {
+        assert_eq!(windows(b"a\nb\n", 2), vec!["c60f8ba575c1"]);
+    }
+}

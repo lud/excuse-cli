@@ -13,6 +13,8 @@ use crate::error_text::render_error;
 use crate::exit_codes::{CANNOT_RUN, OK};
 use crate::rehash::{RehashOptions, RehashTarget, rehash};
 use crate::rehash_text::render_rehash;
+use crate::relocate::{RelocateOptions, relocate};
+use crate::relocate_text::render_relocate;
 use crate::rm::{RmOptions, rm};
 use crate::rm_text::render_rm;
 
@@ -42,6 +44,7 @@ enum Command {
         #[arg(long)]
         force: bool,
     },
+    Relocate,
     Rm {
         #[arg(required = true, value_name = "RANGE")]
         ranges: Vec<String>,
@@ -134,6 +137,18 @@ where
                 (
                     response.status.exit_code(),
                     encode(&response, json, render_add),
+                )
+            })
+        }
+        Command::Relocate => {
+            let options = RelocateOptions {
+                cwd: cwd.clone(),
+                file: cli.file,
+            };
+            relocate(&options, &mut warn).map(|response| {
+                (
+                    response.status.exit_code(),
+                    encode(&response, json, render_relocate),
                 )
             })
         }

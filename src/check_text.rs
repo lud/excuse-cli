@@ -33,7 +33,7 @@ pub fn render_check(response: &CheckResponse) -> String {
     text
 }
 
-fn write_list<T>(
+pub(crate) fn write_list<T>(
     text: &mut String,
     name: &str,
     problems: &[T],
