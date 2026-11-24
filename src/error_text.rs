@@ -77,7 +77,6 @@ fn error_path(error: &Error) -> Option<&str> {
         | Error::Report(ReportError::LineZero { path })
         | Error::Source(EntryCheckError::Unreadable { path, .. }) => Some(path),
         Error::Report(ReportError::NotConfigured { .. })
-        | Error::Report(ReportError::UnsupportedFormat { .. })
         | Error::CurrentDirUnavailable
         | Error::InvalidArguments { .. } => None,
     }

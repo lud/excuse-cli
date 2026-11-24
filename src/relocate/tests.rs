@@ -565,7 +565,7 @@ mod left_alone {
         let ab = h("a\nb");
         for frontmatter in [
             "+++\nversion = 1\n+++\n",
-            "+++\nversion = 1\nformat = \"cobertura\"\nreport = \"cover/x.xml\"\n+++\n",
+            "+++\nversion = 1\nformat = \"lcov\"\nreport = \"cover/missing.info\"\n+++\n",
             "+++\nversion = 1\nformat = \"lcov\"\nreport = \"cover/lcov.info\"\n+++\n",
         ] {
             let tmp = TestDir::new();

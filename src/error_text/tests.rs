@@ -55,15 +55,6 @@ mod single_line_errors {
             ),
             "error: the excuse file does not configure a coverage report\n"
         );
-        assert_eq!(
-            render_error(
-                &Error::from(ReportError::UnsupportedFormat {
-                    format: "cobertura".to_string()
-                }),
-                CWD
-            ),
-            "error: coverage format cobertura is not supported yet\n"
-        );
     }
 
     #[test]
@@ -237,7 +228,7 @@ mod causes {
             render_error(
                 &Error::from(ReportError::Invalid {
                     path: abs("cover/lcov.info"),
-                    source: LcovError::InvalidLineRecord { line: 3 }
+                    source: LcovError::InvalidLineRecord { line: 3 }.into()
                 }),
                 CWD
             ),
@@ -276,6 +267,18 @@ mod causes {
                 CWD
             ),
             "error: invalid excuse file test-excuses.txt\n  caused by: the frontmatter has no `version`\n"
+        );
+        assert_eq!(
+            render_error(
+                &Error::ExcuseFileInvalid {
+                    path: abs("test-excuses.txt"),
+                    source: DocumentError::Frontmatter(FrontmatterError::UnknownFormat(
+                        "cobertura".to_string()
+                    ))
+                },
+                CWD
+            ),
+            "error: invalid excuse file test-excuses.txt\n  caused by: unknown coverage format \"cobertura\" in the frontmatter, supported formats: lcov\n"
         );
     }
 

@@ -351,6 +351,30 @@ mod errors {
     }
 
     #[test]
+    fn unknown_format_lists_the_supported_formats() {
+        let tmp = project("");
+        tmp.file(
+            "proj/test-excuses.txt",
+            "+++\nversion = 1\nformat = \"cobertura\"\nreport = \"cover/lcov.info\"\n+++\n",
+        );
+        let output = excuse(&tmp.path("proj/lib"), &["check"]);
+        assert_eq!(output.code, CANNOT_RUN);
+        assert_eq!(output.stdout, "");
+        assert_eq!(
+            output.stderr,
+            "error: invalid excuse file ../test-excuses.txt\n\
+             \x20 caused by: unknown coverage format \"cobertura\" in the frontmatter, supported formats: lcov\n"
+        );
+
+        let output = excuse(&tmp.path("proj/lib"), &["check", "--format", "json"]);
+        assert_eq!(output.code, CANNOT_RUN);
+        assert_eq!(
+            json_line(&output.stderr)["error"]["details"]["cause"],
+            "unknown coverage format \"cobertura\" in the frontmatter, supported formats: lcov"
+        );
+    }
+
+    #[test]
     fn report_error() {
         let tmp = project("");
         std::fs::remove_file(tmp.path("proj/cover/lcov.info")).expect("removing the report");

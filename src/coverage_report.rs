@@ -2,8 +2,7 @@ use std::collections::HashSet;
 
 use thiserror::Error;
 
-use crate::coverage_format::CoverageFormat;
-use crate::coverage_lcov::{LcovError, parse_lcov};
+use crate::coverage_format::ReportParseError;
 use crate::coverage_model::{Coverage, ReportFile};
 use crate::excuse_frontmatter::Config;
 use crate::paths;
@@ -15,8 +14,6 @@ pub enum ReportError {
         missing_format: bool,
         missing_report: bool,
     },
-    #[error("coverage format {format} is not supported yet")]
-    UnsupportedFormat { format: String },
     #[error("coverage report {path} not found")]
     NotFound { path: String },
     #[error("cannot read the coverage report {path}")]
@@ -29,7 +26,7 @@ pub enum ReportError {
     Invalid {
         path: String,
         #[source]
-        source: LcovError,
+        source: ReportParseError,
     },
     #[error("No instrumented line found in the coverage report {path}")]
     Empty { path: String },
@@ -55,12 +52,6 @@ pub(crate) fn load_coverage(root: &str, config: &Config) -> Result<Coverage, Rep
             });
         }
     };
-    if format != CoverageFormat::Lcov {
-        return Err(ReportError::UnsupportedFormat {
-            format: format.name().to_string(),
-        });
-    }
-
     let report_path = paths::resolve(root, report);
     let bytes = std::fs::read(&report_path).map_err(|source| {
         if source.kind() == std::io::ErrorKind::NotFound {
@@ -74,10 +65,12 @@ pub(crate) fn load_coverage(root: &str, config: &Config) -> Result<Coverage, Rep
             }
         }
     })?;
-    let files = parse_lcov(&bytes).map_err(|source| ReportError::Invalid {
-        path: report_path.clone(),
-        source,
-    })?;
+    let files = format
+        .parse(&bytes)
+        .map_err(|source| ReportError::Invalid {
+            path: report_path.clone(),
+            source,
+        })?;
 
     let coverage = build_coverage(root, &files)?;
     if coverage.is_empty() {

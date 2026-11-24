@@ -61,7 +61,10 @@ pub enum FrontmatterError {
     UnsupportedVersion(i64),
     #[error("invalid value for `{0}` in the frontmatter")]
     InvalidValue(String),
-    #[error("unknown coverage format {0:?} in the frontmatter")]
+    #[error(
+        "unknown coverage format {0:?} in the frontmatter, supported formats: {supported}",
+        supported = CoverageFormat::names().join(", ")
+    )]
     UnknownFormat(String),
 }
 

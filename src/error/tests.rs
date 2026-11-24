@@ -68,12 +68,6 @@ mod codes {
                 },
                 "report_not_configured",
             ),
-            (
-                ReportError::UnsupportedFormat {
-                    format: "cobertura".to_string(),
-                },
-                "report_format_unsupported",
-            ),
             (ReportError::NotFound { path: path() }, "report_not_found"),
             (
                 ReportError::Unreadable {
@@ -85,7 +79,7 @@ mod codes {
             (
                 ReportError::Invalid {
                     path: path(),
-                    source: LcovError::LineZero { line: 3 },
+                    source: LcovError::LineZero { line: 3 }.into(),
                 },
                 "report_invalid",
             ),
@@ -214,7 +208,7 @@ mod messages {
 
         let error = Error::from(ReportError::Invalid {
             path: path(),
-            source: LcovError::LineZero { line: 3 },
+            source: LcovError::LineZero { line: 3 }.into(),
         });
         assert_eq!(
             error.source().expect("a source").to_string(),
@@ -361,13 +355,6 @@ mod json {
             json!({"missing_format": true, "missing_report": false}),
         );
         assert_encoded(
-            Error::from(ReportError::UnsupportedFormat {
-                format: "cobertura".to_string(),
-            }),
-            "report_format_unsupported",
-            json!({"format": "cobertura"}),
-        );
-        assert_encoded(
             Error::from(ReportError::NotFound { path: path() }),
             "report_not_found",
             json!({"path": "/proj/some/path"}),
@@ -383,7 +370,7 @@ mod json {
         assert_encoded(
             Error::from(ReportError::Invalid {
                 path: path(),
-                source: LcovError::InvalidLineRecord { line: 3 },
+                source: LcovError::InvalidLineRecord { line: 3 }.into(),
             }),
             "report_invalid",
             json!({"path": "/proj/some/path", "cause": "line 3: invalid DA record"}),

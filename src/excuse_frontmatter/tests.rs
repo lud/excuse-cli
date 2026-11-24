@@ -494,10 +494,6 @@ mod config_values {
             Some(CoverageFormat::Lcov)
         );
         assert_eq!(
-            config("version = 1\nformat = \"cobertura\"\n").format,
-            Some(CoverageFormat::Cobertura)
-        );
-        assert_eq!(
             config("version = 1\nformat = 'lcov'\n").format,
             Some(CoverageFormat::Lcov)
         );
@@ -622,6 +618,23 @@ mod value_errors {
     fn unknown_format() {
         assert_unknown_format("version = 1\nformat = \"nope\"\n", "nope");
         assert_unknown_format("version = 1\nformat = \"json\"\n", "json");
+    }
+
+    #[test]
+    fn formats_without_a_parser_are_unknown() {
+        assert_unknown_format("version = 1\nformat = \"cobertura\"\n", "cobertura");
+    }
+
+    #[test]
+    fn unknown_format_message_lists_the_supported_formats() {
+        assert_eq!(
+            FrontmatterError::UnknownFormat("nope".to_string()).to_string(),
+            "unknown coverage format \"nope\" in the frontmatter, supported formats: lcov"
+        );
+        assert_eq!(
+            FrontmatterError::UnknownFormat(String::new()).to_string(),
+            "unknown coverage format \"\" in the frontmatter, supported formats: lcov"
+        );
     }
 
     #[test]

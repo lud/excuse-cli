@@ -67,7 +67,6 @@ impl Error {
             Error::ExcuseFileUnreadable { .. } => "excuse_file_unreadable",
             Error::ExcuseFileInvalid { .. } => "excuse_file_invalid",
             Error::Report(ReportError::NotConfigured { .. }) => "report_not_configured",
-            Error::Report(ReportError::UnsupportedFormat { .. }) => "report_format_unsupported",
             Error::Report(ReportError::NotFound { .. }) => "report_not_found",
             Error::Report(ReportError::Unreadable { .. }) => "report_unreadable",
             Error::Report(ReportError::Invalid { .. }) => "report_invalid",
@@ -191,11 +190,6 @@ impl serde::Serialize for Details<'_> {
                 let mut state = serializer.serialize_struct("Details", 2)?;
                 state.serialize_field("missing_format", missing_format)?;
                 state.serialize_field("missing_report", missing_report)?;
-                state.end()
-            }
-            Error::Report(ReportError::UnsupportedFormat { format }) => {
-                let mut state = serializer.serialize_struct("Details", 1)?;
-                state.serialize_field("format", format)?;
                 state.end()
             }
             Error::ExcuseFileUnwritable { path, source } => {

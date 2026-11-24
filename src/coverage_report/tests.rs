@@ -1,5 +1,6 @@
 use super::*;
 use crate::coverage_format::CoverageFormat;
+use crate::coverage_lcov::LcovError;
 use crate::coverage_model::LineState::{Covered, NotInstrumented, Uncovered};
 use crate::excuse_frontmatter::{
     DEFAULT_MAX_COVERAGE_PROBLEMS_SHOWN, DEFAULT_MAX_ENTRY_PROBLEMS_SHOWN,
@@ -539,28 +540,13 @@ mod load_coverage {
     #[test]
     fn report_not_configured() {
         let tmp = TestDir::new();
-        for format in [CoverageFormat::Lcov, CoverageFormat::Cobertura] {
+        for format in CoverageFormat::ALL {
             match error(&tmp.path(""), &config(Some(format), None)) {
                 ReportError::NotConfigured {
                     missing_format,
                     missing_report,
                 } => assert_eq!((missing_format, missing_report), (false, true)),
                 other => panic!("expected a configuration error, got {other:?}"),
-            }
-        }
-    }
-
-    #[test]
-    fn cobertura_is_not_supported_yet() {
-        let tmp = TestDir::new();
-        tmp.file("coverage.xml", "<coverage/>");
-        for report in ["coverage.xml", "missing.xml"] {
-            match error(
-                &tmp.path(""),
-                &config(Some(CoverageFormat::Cobertura), Some(report)),
-            ) {
-                ReportError::UnsupportedFormat { format } => assert_eq!(format, "cobertura"),
-                other => panic!("expected an unsupported format error, got {other:?}"),
             }
         }
     }
@@ -627,7 +613,10 @@ mod load_coverage {
         match error(&tmp.path(""), &lcov("lcov.info")) {
             ReportError::Invalid { path, source } => {
                 assert_eq!(path, report);
-                assert_eq!(source, LcovError::InvalidLineRecord { line: 3 });
+                assert_eq!(
+                    source,
+                    ReportParseError::from(LcovError::InvalidLineRecord { line: 3 })
+                );
             }
             other => panic!("expected an invalid report, got {other:?}"),
         }
@@ -640,7 +629,10 @@ mod load_coverage {
         tmp.file("lcov.info", "SF:lib/a.ex\nDA:1,1\n");
         match error(&tmp.path(""), &lcov("lcov.info")) {
             ReportError::Invalid { source, .. } => {
-                assert_eq!(source, LcovError::UnclosedSection { opened_at: 1 })
+                assert_eq!(
+                    source,
+                    ReportParseError::from(LcovError::UnclosedSection { opened_at: 1 })
+                )
             }
             other => panic!("expected an invalid report, got {other:?}"),
         }
@@ -655,7 +647,10 @@ mod load_coverage {
         );
         match error(&tmp.path(""), &lcov("lcov.info")) {
             ReportError::Invalid { source, .. } => {
-                assert_eq!(source, LcovError::LineRecordOutsideSection { line: 4 })
+                assert_eq!(
+                    source,
+                    ReportParseError::from(LcovError::LineRecordOutsideSection { line: 4 })
+                )
             }
             other => panic!("expected an invalid report, got {other:?}"),
         }

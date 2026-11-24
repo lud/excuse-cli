@@ -541,14 +541,13 @@ mod coverage {
     #[test]
     fn the_report_is_never_read() {
         for frontmatter in [
-            "+++\nversion = 1\nformat = \"cobertura\"\nreport = \"cover/x.xml\"\n+++\n",
+            "+++\nversion = 1\nformat = \"lcov\"\nreport = \"cover/missing.info\"\n+++\n",
             "+++\nversion = 1\nformat = \"lcov\"\n+++\n",
             "+++\nversion = 1\nformat = \"lcov\"\nreport = \"cover/lcov.info\"\n+++\n",
         ] {
             let tmp = TestDir::new();
             tmp.file("proj/lib/a.ex", "a\n");
             tmp.file("proj/cover/lcov.info", "not a report\n");
-            tmp.file("proj/cover/x.xml", "<not a report");
             tmp.file(
                 "proj/test-excuses.txt",
                 format!("{frontmatter}lib/a.ex:1 {OLD} r\n"),
