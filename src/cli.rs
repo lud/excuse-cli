@@ -2,7 +2,7 @@ use std::ffi::OsString;
 use std::io::Write;
 
 use clap::error::ErrorKind;
-use clap::{Parser, Subcommand, ValueEnum};
+use clap::{ArgGroup, Parser, Subcommand, ValueEnum};
 
 use crate::add::{AddOptions, add};
 use crate::add_text::render_add;
@@ -11,6 +11,8 @@ use crate::check_text::render_check;
 use crate::error::Error;
 use crate::error_text::render_error;
 use crate::exit_codes::{CANNOT_RUN, OK};
+use crate::rehash::{RehashOptions, RehashTarget, rehash};
+use crate::rehash_text::render_rehash;
 use crate::rm::{RmOptions, rm};
 use crate::rm_text::render_rm;
 
@@ -45,6 +47,15 @@ enum Command {
         ranges: Vec<String>,
         #[arg(long)]
         if_exists: bool,
+    },
+    #[command(group(ArgGroup::new("target").required(true).multiple(false)))]
+    Rehash {
+        #[arg(group = "target", value_name = "RANGE")]
+        ranges: Vec<String>,
+        #[arg(long = "in", group = "target", value_name = "PATH")]
+        in_path: Option<String>,
+        #[arg(long, group = "target")]
+        all: bool,
     },
 }
 
@@ -137,6 +148,28 @@ where
                 (
                     response.status.exit_code(),
                     encode(&response, json, render_rm),
+                )
+            })
+        }
+        Command::Rehash {
+            ranges,
+            in_path,
+            all,
+        } => {
+            let target = match in_path {
+                Some(path) => RehashTarget::In(path),
+                None if all => RehashTarget::All,
+                None => RehashTarget::Ranges(ranges),
+            };
+            let options = RehashOptions {
+                cwd: cwd.clone(),
+                file: cli.file,
+                target,
+            };
+            rehash(&options, &mut warn).map(|response| {
+                (
+                    response.status.exit_code(),
+                    encode(&response, json, render_rehash),
                 )
             })
         }

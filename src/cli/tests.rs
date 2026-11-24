@@ -1679,3 +1679,504 @@ mod rm_argument_errors {
         assert!(output.stdout.contains("rm"), "{}", output.stdout);
     }
 }
+
+mod rehash_command {
+    use super::*;
+    use crate::rehash::{RehashOptions, RehashResponse, RehashTarget, rehash};
+    use crate::rehash_text::render_rehash;
+    use crate::test_support::Locked;
+
+    const OLD: &str = "000000000000";
+
+    fn excuses(tmp: &TestDir) -> String {
+        std::fs::read_to_string(tmp.path("proj/test-excuses.txt")).expect("reading the excuses")
+    }
+
+    fn core_rehash(cwd: &str, target: RehashTarget) -> RehashResponse {
+        let options = RehashOptions {
+            cwd: cwd.to_string(),
+            file: None,
+            target,
+        };
+        rehash(&options, &mut |_| {}).expect("the core rehash")
+    }
+
+    fn stale_project() -> TestDir {
+        let tmp = project(&format!(
+            "lib/a.ex:2-3 {OLD} Debug helper\nlib/x.ex:1 {OLD} other file\n"
+        ));
+        tmp.file("proj/lib/x.ex", "x\n");
+        tmp
+    }
+
+    #[test]
+    fn rehash_in_text() {
+        let tmp = stale_project();
+        let output = excuse(&tmp.path("proj"), &["rehash", "lib/a.ex:2-3"]);
+        assert_eq!(output.code, OK, "{}", output.stderr);
+        assert_eq!(
+            output.stdout,
+            "status: ok\n\
+             excuse_file: test-excuses.txt\n\
+             rehashed: 1\n\
+             \x20 - entry: lib/a.ex:2-3\n\
+             \x20   line: 6\n\
+             \x20   reason: Debug helper\n\
+             unchanged: 0\n"
+        );
+        assert_eq!(output.stderr, "");
+        assert_eq!(
+            excuses(&tmp),
+            format!(
+                "{FRONTMATTER}\nlib/a.ex:2-3 {A_B} Debug helper\nlib/x.ex:1 {OLD} other file\n"
+            )
+        );
+    }
+
+    #[test]
+    fn rehash_in_json() {
+        let tmp = stale_project();
+        let output = excuse(
+            &tmp.path("proj"),
+            &["rehash", "lib/a.ex:2-3", "--format", "json"],
+        );
+        assert_eq!(output.code, OK, "{}", output.stderr);
+        assert_eq!(
+            json_line(&output.stdout),
+            json!({
+                "status": "ok",
+                "excuse_file": "test-excuses.txt",
+                "rehashed": [{
+                    "line": 6,
+                    "range": "lib/a.ex:2-3",
+                    "path": "lib/a.ex",
+                    "start": 2,
+                    "end": 3,
+                    "hash": A_B,
+                    "reason": "Debug helper",
+                    "previous_hash": OLD,
+                }],
+                "unchanged": [],
+            })
+        );
+        assert_eq!(output.stderr, "");
+    }
+
+    #[test]
+    fn every_entry() {
+        let tmp = stale_project();
+        let output = excuse(&tmp.path("proj"), &["rehash", "--all"]);
+        assert_eq!(output.code, OK, "{}", output.stderr);
+        assert_eq!(
+            output.stdout,
+            "status: ok\n\
+             excuse_file: test-excuses.txt\n\
+             rehashed: 2\n\
+             \x20 - entry: lib/a.ex:2-3\n\
+             \x20   line: 6\n\
+             \x20   reason: Debug helper\n\
+             \x20 - entry: lib/x.ex:1\n\
+             \x20   line: 7\n\
+             \x20   reason: other file\n\
+             unchanged: 0\n"
+        );
+
+        let output = excuse(&tmp.path("proj"), &["--format", "json", "rehash", "--all"]);
+        assert_eq!(output.code, OK, "{}", output.stderr);
+        assert_eq!(
+            json_line(&output.stdout)["unchanged"],
+            json!([{"line": 7, "range": "lib/a.ex:2-3"}, {"line": 8, "range": "lib/x.ex:1"}])
+        );
+    }
+
+    #[test]
+    fn one_file() {
+        for args in [
+            &["rehash", "--in", "lib/a.ex"][..],
+            &["rehash", "--in=lib/a.ex"][..],
+            &["rehash", "--in", "./lib/a.ex", "--format=json"][..],
+        ] {
+            let tmp = stale_project();
+            let output = excuse(&tmp.path("proj"), args);
+            assert_eq!(output.code, OK, "args {args:?}: {}", output.stderr);
+            assert_eq!(
+                excuses(&tmp),
+                format!(
+                    "{FRONTMATTER}\nlib/a.ex:2-3 {A_B} Debug helper\nlib/x.ex:1 {OLD} other file\n"
+                ),
+                "args {args:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn one_file_without_entries() {
+        let tmp = stale_project();
+        let output = excuse(&tmp.path("proj"), &["rehash", "--in", "lib/nope.ex"]);
+        assert_eq!(output.code, OK, "{}", output.stderr);
+        assert_eq!(
+            output.stdout,
+            "status: ok\nexcuse_file: test-excuses.txt\nrehashed: 0\nunchanged: 0\n"
+        );
+    }
+
+    #[test]
+    fn from_a_subdirectory() {
+        let tmp = stale_project();
+        let output = excuse(&tmp.path("proj/lib"), &["rehash", "--in", "a.ex"]);
+        assert_eq!(output.code, OK, "{}", output.stderr);
+        assert_eq!(
+            output.stdout,
+            "status: ok\n\
+             excuse_file: ../test-excuses.txt\n\
+             rehashed: 1\n\
+             \x20 - entry: a.ex:2-3\n\
+             \x20   line: 6\n\
+             \x20   reason: Debug helper\n\
+             unchanged: 0\n"
+        );
+    }
+
+    #[test]
+    fn file_option() {
+        let tmp = stale_project();
+        tmp.file("proj/config/a.ex", "a\nb\n");
+        tmp.file(
+            "proj/config/custom.txt",
+            format!("{FRONTMATTER}a.ex:1-2 {OLD} custom\n"),
+        );
+        let output = excuse(
+            &tmp.path("proj"),
+            &["rehash", "--all", "--file", "config/custom.txt"],
+        );
+        assert_eq!(output.code, OK, "{}", output.stderr);
+        assert!(
+            output
+                .stdout
+                .starts_with("status: ok\nexcuse_file: config/custom.txt\nrehashed: 1\n"),
+            "{}",
+            output.stdout
+        );
+        assert_eq!(
+            std::fs::read_to_string(tmp.path("proj/config/custom.txt")).expect("reading"),
+            format!("{FRONTMATTER}\na.ex:1-2 {A_B} custom\n")
+        );
+        assert_eq!(
+            excuses(&tmp),
+            format!("{FRONTMATTER}lib/a.ex:2-3 {OLD} Debug helper\nlib/x.ex:1 {OLD} other file\n")
+        );
+    }
+
+    #[test]
+    fn output_is_the_rendering_of_the_core_response() {
+        let targets = [
+            (
+                RehashTarget::Ranges(vec!["lib/x.ex:1".to_string(), "lib/a.ex:2-3".to_string()]),
+                vec!["rehash", "lib/x.ex:1", "lib/a.ex:2-3"],
+            ),
+            (RehashTarget::All, vec!["rehash", "--all"]),
+            (
+                RehashTarget::In("lib/a.ex".to_string()),
+                vec!["rehash", "--in", "lib/a.ex"],
+            ),
+        ];
+        for (target, args) in targets {
+            let expected = core_rehash(&stale_project().path("proj"), target);
+
+            let tmp = stale_project();
+            let output = excuse(&tmp.path("proj"), &args);
+            assert_eq!(output.code, OK, "args {args:?}: {}", output.stderr);
+            assert_eq!(output.stdout, render_rehash(&expected), "args {args:?}");
+
+            let tmp = stale_project();
+            let mut json_args = args.clone();
+            json_args.push("--format=json");
+            let output = excuse(&tmp.path("proj"), &json_args);
+            let encoded = serde_json::to_string(&expected).expect("encoding");
+            assert_eq!(output.stdout, format!("{encoded}\n"), "args {args:?}");
+        }
+    }
+
+    #[test]
+    fn refusal_in_text() {
+        let tmp = stale_project();
+        let output = excuse(
+            &tmp.path("proj"),
+            &["rehash", "lib/a.ex:9", "lib/a.ex:3", "lib/a.ex:2-3"],
+        );
+        assert_eq!(output.code, CANNOT_RUN);
+        assert_eq!(output.stdout, "");
+        assert_eq!(
+            output.stderr,
+            "error: cannot rehash entries of the excuse file test-excuses.txt: the request has 2 problems\n\
+             \x20 lib/a.ex:9: no entry at this range\n\
+             \x20 lib/a.ex:3: no entry at this range, overlaps the entry lib/a.ex:2-3 at line 6\n"
+        );
+        assert_eq!(
+            excuses(&tmp),
+            format!("{FRONTMATTER}lib/a.ex:2-3 {OLD} Debug helper\nlib/x.ex:1 {OLD} other file\n")
+        );
+    }
+
+    #[test]
+    fn refusal_of_entries_in_text() {
+        let tmp = project(&format!(
+            "lib/gone.ex:1 {OLD} gone\nlib/a.ex:4-6 {OLD} longer\n"
+        ));
+        let output = excuse(&tmp.path("proj/lib"), &["rehash", "--all"]);
+        assert_eq!(output.code, CANNOT_RUN);
+        assert_eq!(output.stdout, "");
+        assert_eq!(
+            output.stderr,
+            "error: cannot rehash entries of the excuse file ../test-excuses.txt: the request has 2 problems\n\
+             \x20 gone.ex:1 at line 6: no such file\n\
+             \x20 a.ex:4-6 at line 7: past the end of the file, which has 4 lines\n"
+        );
+    }
+
+    #[test]
+    fn refusal_in_json() {
+        let tmp = project(&format!("lib/gone.ex:1 {OLD} gone\n"));
+        let output = excuse(
+            &tmp.path("proj"),
+            &["rehash", "lib/b.ex:7", "lib/gone.ex:1", "--format", "json"],
+        );
+        assert_eq!(output.code, CANNOT_RUN);
+        assert_eq!(output.stdout, "");
+        let excuse_file = tmp.path("proj/test-excuses.txt");
+        let b = tmp.path("proj/lib/b.ex");
+        let gone = tmp.path("proj/lib/gone.ex");
+        assert_eq!(
+            json_line(&output.stderr),
+            json!({"error": {
+                "code": "rehash_refused",
+                "message": format!(
+                    "cannot rehash entries of the excuse file {excuse_file}: the request has 2 problems"
+                ),
+                "details": {
+                    "path": excuse_file,
+                    "problems": [
+                        {"kind": "not_found", "range": format!("{b}:7"), "path": b,
+                         "start": 7, "end": 7},
+                        {"kind": "missing_file", "entry": {
+                            "line": 6, "range": format!("{gone}:1"), "path": gone,
+                            "start": 1, "end": 1, "hash": OLD, "reason": "gone"}},
+                    ],
+                },
+            }})
+        );
+    }
+
+    #[test]
+    fn range_starting_with_a_dash_comes_after_a_separator() {
+        let tmp = project(&format!("-x.ex:1 {OLD} dash\n"));
+        tmp.file("proj/-x.ex", "x\n");
+        let output = excuse(&tmp.path("proj"), &["rehash", "-x.ex:1"]);
+        assert_eq!(output.code, CANNOT_RUN);
+        assert_eq!(output.stdout, "");
+
+        let output = excuse(&tmp.path("proj"), &["rehash", "--", "-x.ex:1"]);
+        assert_eq!(output.code, OK, "{}", output.stderr);
+        assert!(output.stdout.contains("rehashed: 1\n"), "{}", output.stdout);
+    }
+
+    #[test]
+    fn unwritable_excuse_file() {
+        let tmp = stale_project();
+        let _locked = Locked::read_only(&tmp.path("proj/test-excuses.txt"));
+        let output = excuse(&tmp.path("proj"), &["rehash", "--all"]);
+        assert_eq!(output.code, CANNOT_RUN);
+        assert_eq!(output.stdout, "");
+        assert_eq!(
+            output.stderr,
+            "error: cannot write the excuse file test-excuses.txt\n  caused by: permission denied\n"
+        );
+    }
+
+    #[test]
+    fn unreadable_source_file() {
+        let tmp = stale_project();
+        let _locked = Locked::new(&tmp.path("proj/lib/x.ex"));
+        let output = excuse(&tmp.path("proj"), &["rehash", "--all"]);
+        assert_eq!(output.code, CANNOT_RUN);
+        assert_eq!(output.stdout, "");
+        assert!(
+            output
+                .stderr
+                .starts_with("error: cannot read lib/x.ex\n  caused by: "),
+            "{}",
+            output.stderr
+        );
+        assert_eq!(output.stderr.lines().count(), 2, "{}", output.stderr);
+        assert_eq!(
+            excuses(&tmp),
+            format!("{FRONTMATTER}lib/a.ex:2-3 {OLD} Debug helper\nlib/x.ex:1 {OLD} other file\n")
+        );
+    }
+
+    #[test]
+    fn warnings_come_before_the_response_in_text_only() {
+        let frontmatter = "+++\nversion = 1\ncolour = true\n+++\n";
+        for json in [false, true] {
+            let tmp = project("");
+            tmp.file(
+                "proj/test-excuses.txt",
+                format!("{frontmatter}lib/a.ex:2-3 {OLD} r\n"),
+            );
+            let mut args = vec!["rehash", "--all"];
+            if json {
+                args.push("--format=json");
+            }
+            let output = excuse(&tmp.path("proj"), &args);
+            assert_eq!(output.code, OK, "{}", output.stderr);
+            if json {
+                assert_eq!(output.stderr, "");
+                assert_eq!(json_line(&output.stdout)["status"], "ok");
+            } else {
+                assert_eq!(
+                    output.stderr,
+                    "warning: unknown key `colour` in the frontmatter of the excuse file\n"
+                );
+                assert!(
+                    output.stdout.starts_with("status: ok\n"),
+                    "{}",
+                    output.stdout
+                );
+            }
+        }
+    }
+}
+
+mod rehash_argument_errors {
+    use super::*;
+
+    const OLD: &str = "000000000000";
+
+    fn stale_body() -> String {
+        format!("lib/a.ex:2-3 {OLD} a reason\n")
+    }
+
+    fn assert_usage_error(args: &[&str]) {
+        let tmp = project(&stale_body());
+        let output = excuse(&tmp.path("proj"), args);
+        assert_eq!(output.code, CANNOT_RUN, "args {args:?}");
+        assert_eq!(output.stdout, "", "args {args:?}");
+        assert!(!output.stderr.is_empty(), "args {args:?}");
+        assert!(
+            serde_json::from_str::<Value>(&output.stderr).is_err(),
+            "args {args:?}: expected text, got {}",
+            output.stderr
+        );
+        assert_eq!(
+            std::fs::read_to_string(tmp.path("proj/test-excuses.txt")).expect("reading"),
+            format!("{FRONTMATTER}{}", stale_body()),
+            "args {args:?}"
+        );
+    }
+
+    fn assert_json_usage_error(args: &[&str]) {
+        let tmp = TestDir::new();
+        let output = excuse(&tmp.dir("empty"), args);
+        assert_eq!(output.code, CANNOT_RUN, "args {args:?}");
+        assert_eq!(output.stdout, "", "args {args:?}");
+        let value = json_line(&output.stderr);
+        assert_eq!(value["error"]["code"], "invalid_arguments", "args {args:?}");
+        assert_eq!(value["error"]["details"], json!({}), "args {args:?}");
+    }
+
+    #[test]
+    fn no_target() {
+        assert_usage_error(&["rehash"]);
+        assert_usage_error(&["rehash", "--"]);
+        assert_json_usage_error(&["rehash", "--format", "json"]);
+        assert_json_usage_error(&["--format=json", "rehash"]);
+    }
+
+    #[test]
+    fn no_target_is_found_before_the_excuse_file_is_looked_for() {
+        let tmp = TestDir::new();
+        let output = excuse(&tmp.dir("empty"), &["rehash"]);
+        assert_eq!(output.code, CANNOT_RUN);
+        assert!(
+            !output.stderr.contains("test-excuses.txt"),
+            "{}",
+            output.stderr
+        );
+    }
+
+    #[test]
+    fn ranges_with_another_target() {
+        assert_usage_error(&["rehash", "lib/a.ex:2-3", "--all"]);
+        assert_usage_error(&["rehash", "--all", "lib/a.ex:2-3"]);
+        assert_usage_error(&["rehash", "--in", "lib/a.ex", "lib/a.ex:2-3"]);
+        assert_usage_error(&["rehash", "lib/a.ex:2-3", "--in=lib/a.ex"]);
+        assert_usage_error(&["rehash", "--all", "--", "lib/a.ex:2-3"]);
+        assert_json_usage_error(&["rehash", "--all", "lib/a.ex:2-3", "--format", "json"]);
+    }
+
+    #[test]
+    fn all_with_in() {
+        assert_usage_error(&["rehash", "--all", "--in", "lib/a.ex"]);
+        assert_usage_error(&["rehash", "--in", "lib/a.ex", "--all"]);
+        assert_json_usage_error(&["rehash", "--all", "--in", "lib/a.ex", "--format=json"]);
+    }
+
+    #[test]
+    fn options_given_twice() {
+        assert_usage_error(&["rehash", "--all", "--all"]);
+        assert_usage_error(&["rehash", "--in", "lib/a.ex", "--in", "lib/b.ex"]);
+        assert_usage_error(&["rehash", "--in", "lib/a.ex", "--in", "lib/a.ex"]);
+    }
+
+    #[test]
+    fn in_without_a_path() {
+        assert_usage_error(&["rehash", "--in"]);
+        assert_json_usage_error(&["rehash", "--format", "json", "--in"]);
+    }
+
+    #[test]
+    fn options_of_other_commands() {
+        assert_usage_error(&["rehash", "--force", "--all"]);
+        assert_usage_error(&["rehash", "--if-exists", "lib/a.ex:2-3"]);
+        assert_usage_error(&["rehash", "--reason", "new reason", "--all"]);
+        assert_usage_error(&["rm", "--all"]);
+        assert_usage_error(&["rm", "--in", "lib/a.ex"]);
+        assert_usage_error(&["add", "--all", "a reason"]);
+        assert_usage_error(&["check", "--all"]);
+        assert_usage_error(&["--all", "rehash"]);
+        assert_usage_error(&["--in", "lib/a.ex", "rehash"]);
+    }
+
+    #[test]
+    fn unknown_option() {
+        assert_usage_error(&["rehash", "--nope", "--all"]);
+        assert_json_usage_error(&["rehash", "--all", "--nope", "--format", "json"]);
+    }
+
+    #[test]
+    fn help_of_rehash() {
+        for args in [
+            &["rehash", "--help"][..],
+            &["help", "rehash"][..],
+            &["rehash", "-h"][..],
+        ] {
+            let tmp = TestDir::new();
+            let output = excuse(&tmp.dir("empty"), args);
+            assert_eq!(output.code, OK, "args {args:?}");
+            assert_eq!(output.stderr, "", "args {args:?}");
+            let help = output.stdout;
+            assert!(help.contains("Usage:"), "{help}");
+            assert!(help.contains("excuse rehash"), "{help}");
+            assert!(help.contains("RANGE"), "{help}");
+            assert!(help.contains("--all"), "{help}");
+            assert!(help.contains("--in <PATH>"), "{help}");
+            assert!(help.contains("--format"), "{help}");
+            assert!(!help.contains("--reason"), "{help}");
+            assert!(!help.contains("--force"), "{help}");
+        }
+
+        let tmp = TestDir::new();
+        let output = excuse(&tmp.dir("empty"), &["--help"]);
+        assert!(output.stdout.contains("rehash"), "{}", output.stdout);
+    }
+}

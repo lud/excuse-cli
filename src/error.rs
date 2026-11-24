@@ -5,6 +5,7 @@ use crate::coverage_report::ReportError;
 use crate::entry_checks::EntryCheckError;
 use crate::excuse_document::DocumentError;
 use crate::paths::DiscoveryError;
+use crate::rehash::RehashProblem;
 use crate::rm::RangeNotFound;
 
 #[derive(Error, Debug)]
@@ -45,6 +46,11 @@ pub enum Error {
         path: String,
         problems: Vec<RangeNotFound>,
     },
+    #[error("{}", rehash_refused_message(path, problems))]
+    RehashRefused {
+        path: String,
+        problems: Vec<RehashProblem>,
+    },
     #[error("cannot use the current directory: it is unavailable or not valid UTF-8")]
     CurrentDirUnavailable,
     #[error("{message}")]
@@ -75,6 +81,7 @@ impl Error {
             Error::ExcuseFileUnwritable { .. } => "excuse_file_unwritable",
             Error::AddRefused { .. } => "add_refused",
             Error::RmRefused { .. } => "rm_refused",
+            Error::RehashRefused { .. } => "rehash_refused",
         }
     }
 }
@@ -89,6 +96,12 @@ fn rm_refused_message(path: &str, problems: &[RangeNotFound]) -> String {
     let count = problems.len();
     let noun = if count == 1 { "problem" } else { "problems" };
     format!("cannot remove from the excuse file {path}: the request has {count} {noun}")
+}
+
+fn rehash_refused_message(path: &str, problems: &[RehashProblem]) -> String {
+    let count = problems.len();
+    let noun = if count == 1 { "problem" } else { "problems" };
+    format!("cannot rehash entries of the excuse file {path}: the request has {count} {noun}")
 }
 
 impl serde::Serialize for Error {
@@ -195,6 +208,12 @@ impl serde::Serialize for Details<'_> {
                 state.end()
             }
             Error::RmRefused { path, problems } => {
+                let mut state = serializer.serialize_struct("Details", 2)?;
+                state.serialize_field("path", path)?;
+                state.serialize_field("problems", problems)?;
+                state.end()
+            }
+            Error::RehashRefused { path, problems } => {
                 let mut state = serializer.serialize_struct("Details", 2)?;
                 state.serialize_field("path", path)?;
                 state.serialize_field("problems", problems)?;

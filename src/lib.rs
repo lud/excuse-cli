@@ -20,6 +20,8 @@ pub mod excuse_hasher;
 pub mod excuse_parser;
 pub mod exit_codes;
 pub mod paths;
+pub mod rehash;
+pub mod rehash_text;
 pub mod rm;
 pub mod rm_text;
 pub mod warning;

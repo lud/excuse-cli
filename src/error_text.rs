@@ -9,6 +9,7 @@ use crate::excuse_document::DocumentError;
 use crate::excuse_formatter::format_path;
 use crate::excuse_parser::parse_raw_block_ref;
 use crate::paths::{self, DiscoveryError};
+use crate::rehash::{RehashEntryProblem, RehashProblem};
 use crate::rm::RangeNotFound;
 
 pub fn render_error(error: &Error, cwd: &str) -> String {
@@ -27,6 +28,12 @@ pub fn render_error(error: &Error, cwd: &str) -> String {
     if let Error::RmRefused { problems, .. } = error {
         for problem in problems {
             text.push_str(&format!("  {}\n", rm_problem_text(problem, cwd)));
+        }
+    }
+
+    if let Error::RehashRefused { problems, .. } = error {
+        for problem in problems {
+            text.push_str(&format!("  {}\n", rehash_problem_text(problem, cwd)));
         }
     }
 
@@ -60,6 +67,7 @@ fn error_path(error: &Error) -> Option<&str> {
         | Error::ExcuseFileUnwritable { path, .. }
         | Error::AddRefused { path, .. }
         | Error::RmRefused { path, .. }
+        | Error::RehashRefused { path, .. }
         | Error::Report(ReportError::NotFound { path })
         | Error::Report(ReportError::Unreadable { path, .. })
         | Error::Report(ReportError::Invalid { path, .. })
@@ -109,6 +117,34 @@ fn rm_problem_text(problem: &RangeNotFound, cwd: &str) -> String {
             )
         }
     }
+}
+
+fn rehash_problem_text(problem: &RehashProblem, cwd: &str) -> String {
+    let (entry, description) = match problem {
+        RehashProblem::RangeNotFound(not_found) => return rm_problem_text(not_found, cwd),
+        RehashProblem::Entry(RehashEntryProblem::OutsideRoot { entry }) => (
+            entry,
+            "outside the directory of the excuse file".to_string(),
+        ),
+        RehashProblem::Entry(RehashEntryProblem::NotAFile { entry }) => {
+            (entry, "not a file".to_string())
+        }
+        RehashProblem::Entry(RehashEntryProblem::MissingFile { entry }) => {
+            (entry, "no such file".to_string())
+        }
+        RehashProblem::Entry(RehashEntryProblem::PastEndOfFile { entry, file_lines }) => {
+            let noun = if *file_lines == 1 { "line" } else { "lines" };
+            (
+                entry,
+                format!("past the end of the file, which has {file_lines} {noun}"),
+            )
+        }
+    };
+    format!(
+        "{} at line {}: {description}",
+        relative_range(&entry.range, cwd),
+        entry.line
+    )
 }
 
 fn problem_text(problem: &AddProblem, cwd: &str) -> String {

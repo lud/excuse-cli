@@ -878,3 +878,206 @@ mod rm_errors {
         );
     }
 }
+
+mod rehash_errors {
+    use super::*;
+    use crate::check::{EntryRef, OtherEntry};
+    use crate::rehash::{RehashEntryProblem, RehashProblem};
+    use crate::rm::RangeNotFound;
+
+    fn range_text(path: &str, (start, end): (u32, u32)) -> String {
+        if start == end {
+            format!("{path}:{start}")
+        } else {
+            format!("{path}:{start}-{end}")
+        }
+    }
+
+    fn not_found(path: &str, lines: (u32, u32)) -> RehashProblem {
+        RehashProblem::RangeNotFound(RangeNotFound::NotFound {
+            range: range_text(path, lines),
+            path: path.to_string(),
+            start: lines.0,
+            end: lines.1,
+        })
+    }
+
+    fn overlap(path: &str, lines: (u32, u32), entries: &[(u32, &str)]) -> RehashProblem {
+        RehashProblem::RangeNotFound(RangeNotFound::Overlap {
+            range: range_text(path, lines),
+            path: path.to_string(),
+            start: lines.0,
+            end: lines.1,
+            entries: entries
+                .iter()
+                .map(|(line, range)| OtherEntry {
+                    line: *line,
+                    range: range.to_string(),
+                })
+                .collect(),
+        })
+    }
+
+    fn entry(line: u32, path: &str, lines: (u32, u32)) -> EntryRef {
+        EntryRef {
+            line,
+            range: range_text(path, lines),
+            path: path.to_string(),
+            start: lines.0,
+            end: lines.1,
+            hash: "c60f8ba575c1".to_string(),
+            reason: "Debug helper".to_string(),
+        }
+    }
+
+    fn refused(problems: Vec<RehashProblem>) -> Error {
+        Error::RehashRefused {
+            path: abs("test-excuses.txt"),
+            problems,
+        }
+    }
+
+    #[test]
+    fn refusal_from_the_spec() {
+        let error = refused(vec![
+            not_found(&abs("lib/b.ex"), (7, 7)),
+            RehashProblem::Entry(RehashEntryProblem::PastEndOfFile {
+                entry: entry(6, &abs("lib/a.ex"), (2, 9)),
+                file_lines: 4,
+            }),
+        ]);
+        assert_eq!(
+            render_error(&error, CWD),
+            "error: cannot rehash entries of the excuse file test-excuses.txt: the request has 2 problems\n\
+             \x20 lib/b.ex:7: no entry at this range\n\
+             \x20 lib/a.ex:2-9 at line 6: past the end of the file, which has 4 lines\n"
+        );
+    }
+
+    #[test]
+    fn every_kind_of_problem() {
+        let error = refused(vec![
+            overlap(
+                &abs("lib/a.ex"),
+                (2, 5),
+                &[(6, &abs("lib/a.ex:2-3")), (7, &abs("lib/a.ex:5"))],
+            ),
+            overlap(&abs("lib/c.ex"), (1, 1), &[(9, &abs("lib/c.ex:1-2"))]),
+            RehashProblem::Entry(RehashEntryProblem::OutsideRoot {
+                entry: entry(10, "/home/user/other/a.ex", (1, 1)),
+            }),
+            RehashProblem::Entry(RehashEntryProblem::NotAFile {
+                entry: entry(11, &abs("lib/"), (3, 4)),
+            }),
+            RehashProblem::Entry(RehashEntryProblem::MissingFile {
+                entry: entry(12, &abs("lib/gone.ex"), (5, 5)),
+            }),
+            RehashProblem::Entry(RehashEntryProblem::PastEndOfFile {
+                entry: entry(13, &abs("lib/short.ex"), (2, 2)),
+                file_lines: 1,
+            }),
+            RehashProblem::Entry(RehashEntryProblem::PastEndOfFile {
+                entry: entry(14, &abs("lib/empty.ex"), (1, 1)),
+                file_lines: 0,
+            }),
+        ]);
+        assert_eq!(
+            render_error(&error, CWD),
+            "error: cannot rehash entries of the excuse file test-excuses.txt: the request has 7 problems\n\
+             \x20 lib/a.ex:2-5: no entry at this range, overlaps the entries lib/a.ex:2-3 at line 6, lib/a.ex:5 at line 7\n\
+             \x20 lib/c.ex:1: no entry at this range, overlaps the entry lib/c.ex:1-2 at line 9\n\
+             \x20 ../other/a.ex:1 at line 10: outside the directory of the excuse file\n\
+             \x20 lib/:3-4 at line 11: not a file\n\
+             \x20 lib/gone.ex:5 at line 12: no such file\n\
+             \x20 lib/short.ex:2 at line 13: past the end of the file, which has 1 line\n\
+             \x20 lib/empty.ex:1 at line 14: past the end of the file, which has 0 lines\n"
+        );
+    }
+
+    #[test]
+    fn a_single_problem() {
+        let error = refused(vec![RehashProblem::Entry(
+            RehashEntryProblem::MissingFile {
+                entry: entry(6, &abs("lib/gone.ex"), (1, 3)),
+            },
+        )]);
+        assert_eq!(
+            render_error(&error, CWD),
+            "error: cannot rehash entries of the excuse file test-excuses.txt: the request has 1 problem\n\
+             \x20 lib/gone.ex:1-3 at line 6: no such file\n"
+        );
+    }
+
+    #[test]
+    fn paths_relative_to_a_subdirectory() {
+        let error = refused(vec![
+            not_found(&abs("lib/b.ex"), (7, 7)),
+            RehashProblem::Entry(RehashEntryProblem::MissingFile {
+                entry: entry(6, &abs("doc/gone.ex"), (1, 1)),
+            }),
+            RehashProblem::Entry(RehashEntryProblem::OutsideRoot {
+                entry: entry(7, "/home/user/other/c.ex", (2, 2)),
+            }),
+        ]);
+        assert_eq!(
+            render_error(&error, &abs("lib")),
+            "error: cannot rehash entries of the excuse file ../test-excuses.txt: the request has 3 problems\n\
+             \x20 b.ex:7: no entry at this range\n\
+             \x20 ../doc/gone.ex:1 at line 6: no such file\n\
+             \x20 ../../other/c.ex:2 at line 7: outside the directory of the excuse file\n"
+        );
+    }
+
+    #[test]
+    fn quotes_follow_the_relative_path() {
+        let cwd = "/home/user/my proj";
+        let quoted = |path: &str, lines: &str| format!("\"{cwd}/{path}\":{lines}");
+        let error = Error::RehashRefused {
+            path: format!("{cwd}/test-excuses.txt"),
+            problems: vec![
+                RehashProblem::Entry(RehashEntryProblem::MissingFile {
+                    entry: EntryRef {
+                        range: quoted("lib/a.ex", "2-3"),
+                        ..entry(6, &format!("{cwd}/lib/a.ex"), (2, 3))
+                    },
+                }),
+                RehashProblem::Entry(RehashEntryProblem::MissingFile {
+                    entry: EntryRef {
+                        range: quoted("lib/c#.ex", "1"),
+                        ..entry(7, &format!("{cwd}/lib/c#.ex"), (1, 1))
+                    },
+                }),
+            ],
+        };
+        assert_eq!(
+            render_error(&error, cwd),
+            "error: cannot rehash entries of the excuse file test-excuses.txt: the request has 2 problems\n\
+             \x20 lib/a.ex:2-3 at line 6: no such file\n\
+             \x20 \"lib/c#.ex\":1 at line 7: no such file\n"
+        );
+    }
+
+    #[test]
+    fn every_problem_is_printed_in_order() {
+        let problems: Vec<RehashProblem> = (1..=200)
+            .rev()
+            .map(|line| {
+                RehashProblem::Entry(RehashEntryProblem::MissingFile {
+                    entry: entry(line + 5, &abs("lib/a.ex"), (line, line)),
+                })
+            })
+            .collect();
+        let text = render_error(&refused(problems), CWD);
+        assert_eq!(text.lines().count(), 201);
+        assert!(
+            text.starts_with(
+                "error: cannot rehash entries of the excuse file test-excuses.txt: the request has 200 problems\n  lib/a.ex:200 at line 205: no such file\n"
+            ),
+            "{text}"
+        );
+        assert!(
+            text.ends_with("  lib/a.ex:1 at line 6: no such file\n"),
+            "{text}"
+        );
+    }
+}
