@@ -30,6 +30,8 @@ pub enum Error {
     Report(#[from] ReportError),
     #[error(transparent)]
     Source(#[from] EntryCheckError),
+    #[error("excuse file {path} already exists")]
+    ExcuseFileExists { path: String },
     #[error("cannot write the excuse file {path}")]
     ExcuseFileUnwritable {
         path: String,
@@ -78,6 +80,7 @@ impl Error {
             Error::CurrentDirUnavailable => "current_dir_unavailable",
             Error::InvalidArguments { .. } => "invalid_arguments",
             Error::ExcuseFileUnwritable { .. } => "excuse_file_unwritable",
+            Error::ExcuseFileExists { .. } => "excuse_file_exists",
             Error::AddRefused { .. } => "add_refused",
             Error::RmRefused { .. } => "rm_refused",
             Error::RehashRefused { .. } => "rehash_refused",
@@ -195,6 +198,7 @@ impl serde::Serialize for Details<'_> {
             Error::ExcuseFileUnwritable { path, source } => {
                 path_and_cause(serializer, path, source)
             }
+            Error::ExcuseFileExists { path } => path_only(serializer, path),
             Error::AddRefused { path, problems } => {
                 let mut state = serializer.serialize_struct("Details", 2)?;
                 state.serialize_field("path", path)?;

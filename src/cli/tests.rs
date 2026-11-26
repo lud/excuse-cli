@@ -2550,3 +2550,335 @@ mod relocate_argument_errors {
         assert!(output.stdout.contains("relocate"), "{}", output.stdout);
     }
 }
+
+mod init_command {
+    use super::*;
+    use crate::init::{InitOptions, init};
+    use crate::init_text::render_init;
+
+    const WRITTEN: &str =
+        "+++\nversion = 1\nformat = \"lcov\"\nreport = \"cover/lcov.info\"\n+++\n";
+
+    fn read(path: &str) -> String {
+        std::fs::read_to_string(path).expect("reading the excuse file")
+    }
+
+    fn exists(path: &str) -> bool {
+        std::fs::exists(path).expect("looking at the path")
+    }
+
+    #[test]
+    fn text_output_is_the_rendered_response() {
+        let tmp = TestDir::new();
+        let cwd = tmp.dir("proj");
+        let output = excuse(
+            &cwd,
+            &[
+                "init",
+                "--coverage-format",
+                "lcov",
+                "--coverage-report",
+                "cover/lcov.info",
+            ],
+        );
+        assert_eq!(output.code, OK, "{}", output.stderr);
+        assert_eq!(output.stderr, "");
+        assert_eq!(
+            output.stdout,
+            "status: ok\nexcuse_file: test-excuses.txt\nformat: lcov\nreport: cover/lcov.info\n"
+        );
+        assert_eq!(read(&tmp.path("proj/test-excuses.txt")), WRITTEN);
+    }
+
+    #[test]
+    fn text_output_matches_the_core() {
+        let tmp = TestDir::new();
+        let cwd = tmp.dir("proj/lib");
+        let output = excuse(
+            &cwd,
+            &[
+                "init",
+                "--coverage-format=lcov",
+                "--coverage-report=../cover/lcov.info",
+                "--file",
+                "../test-excuses.txt",
+            ],
+        );
+        assert_eq!(output.code, OK, "{}", output.stderr);
+        std::fs::remove_file(tmp.path("proj/test-excuses.txt")).expect("removing the file");
+        let response = init(&InitOptions {
+            cwd: cwd.clone(),
+            file: Some("../test-excuses.txt".to_string()),
+            format: Some("lcov".to_string()),
+            report: Some("../cover/lcov.info".to_string()),
+            all_defaults: false,
+        })
+        .expect("the core init");
+        assert_eq!(output.stdout, render_init(&response));
+    }
+
+    #[test]
+    fn json_output() {
+        let tmp = TestDir::new();
+        let cwd = tmp.dir("proj");
+        let output = excuse(
+            &cwd,
+            &[
+                "--format",
+                "json",
+                "init",
+                "--coverage-format",
+                "lcov",
+                "--coverage-report",
+                "cover/lcov.info",
+            ],
+        );
+        assert_eq!(output.code, OK, "{}", output.stderr);
+        assert_eq!(output.stderr, "");
+        assert_eq!(
+            json_line(&output.stdout),
+            json!({
+                "status": "ok",
+                "excuse_file": "test-excuses.txt",
+                "format": "lcov",
+                "report": "cover/lcov.info",
+            })
+        );
+    }
+
+    #[test]
+    fn all_defaults() {
+        let tmp = TestDir::new();
+        let cwd = tmp.dir("proj");
+        let output = excuse(
+            &cwd,
+            &[
+                "init",
+                "--all-defaults",
+                "--coverage-format",
+                "lcov",
+                "--coverage-report",
+                "cover/lcov.info",
+            ],
+        );
+        assert_eq!(output.code, OK, "{}", output.stderr);
+        assert_eq!(
+            read(&tmp.path("proj/test-excuses.txt")),
+            "+++\nversion = 1\nformat = \"lcov\"\nreport = \"cover/lcov.info\"\n\
+             max_coverage_problems_shown = 100\nmax_entry_problems_shown = 5\n+++\n"
+        );
+    }
+
+    #[test]
+    fn file_option_before_or_after_the_command() {
+        for args in [
+            &[
+                "-f",
+                "x.txt",
+                "init",
+                "--coverage-format",
+                "lcov",
+                "--coverage-report",
+                "cover/lcov.info",
+            ][..],
+            &[
+                "init",
+                "--coverage-format",
+                "lcov",
+                "--coverage-report",
+                "cover/lcov.info",
+                "--file=x.txt",
+            ][..],
+        ] {
+            let tmp = TestDir::new();
+            let cwd = tmp.dir("proj");
+            let output = excuse(&cwd, args);
+            assert_eq!(output.code, OK, "{args:?}: {}", output.stderr);
+            assert_eq!(read(&tmp.path("proj/x.txt")), WRITTEN, "{args:?}");
+            assert!(!exists(&tmp.path("proj/test-excuses.txt")), "{args:?}");
+        }
+    }
+
+    #[test]
+    fn missing_options_in_text() {
+        let tmp = TestDir::new();
+        let cwd = tmp.dir("proj");
+        for (args, message) in [
+            (
+                &["init"][..],
+                "missing --coverage-format and --coverage-report",
+            ),
+            (
+                &["init", "--coverage-report", "cover/lcov.info"][..],
+                "missing --coverage-format",
+            ),
+            (
+                &["init", "--coverage-format", "lcov"][..],
+                "missing --coverage-report",
+            ),
+        ] {
+            let output = excuse(&cwd, args);
+            assert_eq!(output.code, CANNOT_RUN, "{args:?}");
+            assert_eq!(output.stdout, "", "{args:?}");
+            assert_eq!(output.stderr, format!("error: {message}\n"), "{args:?}");
+        }
+        assert!(!exists(&tmp.path("proj/test-excuses.txt")));
+    }
+
+    #[test]
+    fn missing_options_in_json() {
+        let tmp = TestDir::new();
+        let cwd = tmp.dir("proj");
+        let output = excuse(&cwd, &["init", "--format", "json"]);
+        assert_eq!(output.code, CANNOT_RUN);
+        assert_eq!(output.stdout, "");
+        assert_eq!(
+            json_line(&output.stderr),
+            json!({"error": {
+                "code": "invalid_arguments",
+                "message": "missing --coverage-format and --coverage-report",
+                "details": {},
+            }})
+        );
+    }
+
+    #[test]
+    fn unknown_and_empty_values_are_checked_by_the_core() {
+        let tmp = TestDir::new();
+        let cwd = tmp.dir("proj");
+        for (args, message) in [
+            (
+                &[
+                    "init",
+                    "--coverage-format",
+                    "cobertura",
+                    "--coverage-report",
+                    "c.xml",
+                ][..],
+                r#"unknown coverage format "cobertura", supported formats: lcov"#,
+            ),
+            (
+                &["init", "--coverage-format=", "--coverage-report", "c.info"][..],
+                r#"unknown coverage format "", supported formats: lcov"#,
+            ),
+            (
+                &["init", "--coverage-format", "lcov", "--coverage-report="][..],
+                "--coverage-report is empty",
+            ),
+        ] {
+            let output = excuse(&cwd, args);
+            assert_eq!(output.code, CANNOT_RUN, "{args:?}");
+            assert_eq!(output.stderr, format!("error: {message}\n"), "{args:?}");
+        }
+        assert!(!exists(&tmp.path("proj/test-excuses.txt")));
+    }
+
+    #[test]
+    fn existing_excuse_file() {
+        let tmp = TestDir::new();
+        let cwd = tmp.dir("proj/lib");
+        tmp.file("proj/excuses.txt", "kept\n");
+        let args = [
+            "init",
+            "-f",
+            "../excuses.txt",
+            "--coverage-format",
+            "lcov",
+            "--coverage-report",
+            "cover/lcov.info",
+        ];
+        let output = excuse(&cwd, &args);
+        assert_eq!(output.code, CANNOT_RUN);
+        assert_eq!(output.stdout, "");
+        assert_eq!(
+            output.stderr,
+            "error: excuse file ../excuses.txt already exists\n"
+        );
+
+        let mut json_args = args.to_vec();
+        json_args.extend_from_slice(&["--format", "json"]);
+        let output = excuse(&cwd, &json_args);
+        assert_eq!(output.code, CANNOT_RUN);
+        assert_eq!(
+            json_line(&output.stderr),
+            json!({"error": {
+                "code": "excuse_file_exists",
+                "message": format!("excuse file {} already exists", tmp.path("proj/excuses.txt")),
+                "details": {"path": tmp.path("proj/excuses.txt")},
+            }})
+        );
+        assert_eq!(read(&tmp.path("proj/excuses.txt")), "kept\n");
+    }
+
+    #[test]
+    fn repeated_option_is_a_usage_error() {
+        let tmp = TestDir::new();
+        let cwd = tmp.dir("proj");
+        let output = excuse(
+            &cwd,
+            &[
+                "init",
+                "--coverage-format",
+                "lcov",
+                "--coverage-format",
+                "lcov",
+                "--coverage-report",
+                "cover/lcov.info",
+            ],
+        );
+        assert_eq!(output.code, CANNOT_RUN);
+        assert!(
+            output.stderr.contains("--coverage-format"),
+            "{}",
+            output.stderr
+        );
+        assert!(!exists(&tmp.path("proj/test-excuses.txt")));
+    }
+
+    #[test]
+    fn help_lists_the_options() {
+        let tmp = TestDir::new();
+        let output = excuse(&tmp.dir("empty"), &["init", "--help"]);
+        assert_eq!(output.code, OK);
+        for option in ["--coverage-format", "--coverage-report", "--all-defaults"] {
+            assert!(output.stdout.contains(option), "{}", output.stdout);
+        }
+        let output = excuse(&tmp.dir("empty"), &["--help"]);
+        assert!(output.stdout.contains("init"), "{}", output.stdout);
+    }
+
+    #[test]
+    fn the_new_file_is_used_by_the_other_commands() {
+        let tmp = TestDir::new();
+        let cwd = tmp.dir("proj");
+        tmp.file("proj/lib/a.ex", SOURCE);
+        let output = excuse(
+            &cwd,
+            &[
+                "init",
+                "--coverage-format",
+                "lcov",
+                "--coverage-report",
+                "cover/lcov.info",
+            ],
+        );
+        assert_eq!(output.code, OK, "{}", output.stderr);
+
+        let output = excuse(&tmp.path("proj/lib"), &["check"]);
+        assert_eq!(output.code, CANNOT_RUN);
+        assert_eq!(
+            output.stderr,
+            "error: coverage report ../cover/lcov.info not found\n"
+        );
+
+        let output = excuse(&cwd, &["add", "--force", "lib/a.ex:2-3", "a reason"]);
+        assert_eq!(output.code, OK, "{}", output.stderr);
+        tmp.file("proj/cover/lcov.info", REPORT);
+        let output = excuse(&cwd, &["check"]);
+        assert_eq!(output.code, OK, "{}", output.stderr);
+        assert_eq!(
+            read(&tmp.path("proj/test-excuses.txt")),
+            format!("{WRITTEN}\nlib/a.ex:2-3 {A_B} a reason\n")
+        );
+    }
+}

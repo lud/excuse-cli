@@ -612,3 +612,40 @@ mod add_errors {
         );
     }
 }
+
+mod init_errors {
+    use super::*;
+    use serde_json::json;
+
+    fn exists() -> Error {
+        Error::ExcuseFileExists {
+            path: "/proj/test-excuses.txt".to_string(),
+        }
+    }
+
+    #[test]
+    fn code() {
+        assert_eq!(exists().code(), "excuse_file_exists");
+    }
+
+    #[test]
+    fn message() {
+        assert_eq!(
+            exists().to_string(),
+            "excuse file /proj/test-excuses.txt already exists"
+        );
+        assert!(std::error::Error::source(&exists()).is_none());
+    }
+
+    #[test]
+    fn json() {
+        assert_eq!(
+            serde_json::to_value(exists()).expect("encoding"),
+            json!({
+                "code": "excuse_file_exists",
+                "message": "excuse file /proj/test-excuses.txt already exists",
+                "details": {"path": "/proj/test-excuses.txt"},
+            })
+        );
+    }
+}

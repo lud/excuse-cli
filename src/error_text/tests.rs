@@ -1084,3 +1084,33 @@ mod rehash_errors {
         );
     }
 }
+
+mod init_errors {
+    use super::*;
+
+    #[test]
+    fn existing_excuse_file() {
+        let error = Error::ExcuseFileExists {
+            path: abs("test-excuses.txt"),
+        };
+        assert_eq!(
+            render_error(&error, CWD),
+            "error: excuse file test-excuses.txt already exists\n"
+        );
+        assert_eq!(
+            render_error(&error, &abs("lib/deep")),
+            "error: excuse file ../../test-excuses.txt already exists\n"
+        );
+    }
+
+    #[test]
+    fn path_with_spaces() {
+        let error = Error::ExcuseFileExists {
+            path: abs("my excuses.txt"),
+        };
+        assert_eq!(
+            render_error(&error, CWD),
+            "error: excuse file my excuses.txt already exists\n"
+        );
+    }
+}

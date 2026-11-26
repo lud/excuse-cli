@@ -65,6 +65,7 @@ fn error_path(error: &Error) -> Option<&str> {
         | Error::ExcuseFileUnreadable { path, .. }
         | Error::ExcuseFileInvalid { path, .. }
         | Error::ExcuseFileUnwritable { path, .. }
+        | Error::ExcuseFileExists { path }
         | Error::AddRefused { path, .. }
         | Error::RmRefused { path, .. }
         | Error::RehashRefused { path, .. }

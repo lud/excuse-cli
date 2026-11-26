@@ -11,6 +11,8 @@ use crate::check_text::render_check;
 use crate::error::Error;
 use crate::error_text::render_error;
 use crate::exit_codes::{CANNOT_RUN, OK};
+use crate::init::{InitOptions, init};
+use crate::init_text::render_init;
 use crate::rehash::{RehashOptions, RehashTarget, rehash};
 use crate::rehash_text::render_rehash;
 use crate::relocate::{RelocateOptions, relocate};
@@ -45,6 +47,14 @@ enum Command {
         force: bool,
     },
     Relocate,
+    Init {
+        #[arg(long)]
+        coverage_format: Option<String>,
+        #[arg(long)]
+        coverage_report: Option<String>,
+        #[arg(long)]
+        all_defaults: bool,
+    },
     Rm {
         #[arg(required = true, value_name = "RANGE")]
         ranges: Vec<String>,
@@ -149,6 +159,25 @@ where
                 (
                     response.status.exit_code(),
                     encode(&response, json, render_relocate),
+                )
+            })
+        }
+        Command::Init {
+            coverage_format,
+            coverage_report,
+            all_defaults,
+        } => {
+            let options = InitOptions {
+                cwd: cwd.clone(),
+                file: cli.file,
+                format: coverage_format,
+                report: coverage_report,
+                all_defaults,
+            };
+            init(&options).map(|response| {
+                (
+                    response.status.exit_code(),
+                    encode(&response, json, render_init),
                 )
             })
         }
