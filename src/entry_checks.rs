@@ -100,14 +100,15 @@ pub(crate) fn check_entries_with_sources(
 
 fn lines_problem(lines: &LineSet, entry: &Entry, index: usize) -> Option<EntryProblem> {
     let file_lines = lines.line_count();
-    match lines.hash_range(entry.range()) {
-        Ok(hash) if hash == entry.hash() => None,
-        Ok(_) => Some(EntryProblem::Stale { entry: index }),
-        Err(_) if entry.range().1 > file_lines => Some(EntryProblem::PastEndOfFile {
+    if entry.range().1 > file_lines {
+        return Some(EntryProblem::PastEndOfFile {
             entry: index,
             file_lines,
-        }),
-        Err(_) => Some(EntryProblem::Stale { entry: index }),
+        });
+    }
+    match lines.hash_range(entry.range()) {
+        Ok(hash) if hash == entry.hash() => None,
+        _ => Some(EntryProblem::Stale { entry: index }),
     }
 }
 

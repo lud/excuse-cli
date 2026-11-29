@@ -62,6 +62,13 @@ fn json_line(text: &str) -> Value {
     serde_json::from_str(text).expect("valid JSON")
 }
 
+fn assert_ends_with_one_newline(text: &str, args: &[&str]) {
+    assert!(
+        text.ends_with('\n') && !text.ends_with("\n\n"),
+        "args {args:?}: {text:?}"
+    );
+}
+
 mod check_text_output {
     use super::*;
 
@@ -474,6 +481,7 @@ mod argument_errors {
             "args {args:?}: expected text, got {}",
             output.stderr
         );
+        assert_ends_with_one_newline(&output.stderr, args);
     }
 
     fn assert_json_usage_error(args: &[&str]) {
@@ -590,6 +598,7 @@ mod help_and_version {
             "args {args:?}: {}",
             output.stdout
         );
+        assert_ends_with_one_newline(&output.stdout, args);
         output.stdout
     }
 

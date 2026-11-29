@@ -281,26 +281,33 @@ fn search_blocks(
     candidates: &[usize],
     sources: &HashMap<String, Source>,
 ) -> HashMap<usize, Search> {
-    let mut wanted: HashMap<(&str, u32), HashMap<&str, Found>> = HashMap::new();
-    for &index in candidates {
+    let block_len = |index: usize| {
         let (start, end) = entries[index].range();
+        end - start + 1
+    };
+    let mut wanted: HashMap<&str, HashMap<u32, HashMap<&str, Found>>> = HashMap::new();
+    for &index in candidates {
         wanted
-            .entry((resolved[index].as_str(), end - start + 1))
+            .entry(resolved[index].as_str())
+            .or_default()
+            .entry(block_len(index))
             .or_default()
             .insert(entries[index].hash(), Found::default());
     }
 
-    for ((path, len), hashes) in &mut wanted {
-        let Some(Source::Lines(lines)) = sources.get(*path) else {
+    for (path, source) in sources {
+        let (Source::Lines(lines), Some(blocks)) = (source, wanted.get_mut(path.as_str())) else {
             continue;
         };
-        for (position, hash) in lines.window_hashes(*len).enumerate() {
-            if let Some(found) = hashes.get_mut(hash.as_str()) {
-                found.count += 1;
-                if found.starts.len() < MAX_MATCHES_GIVEN {
-                    found
-                        .starts
-                        .push(u32::try_from(position + 1).unwrap_or(u32::MAX));
+        for (len, hashes) in blocks {
+            for (position, hash) in lines.window_hashes(*len).enumerate() {
+                if let Some(found) = hashes.get_mut(hash.as_str()) {
+                    found.count += 1;
+                    if found.starts.len() < MAX_MATCHES_GIVEN {
+                        found
+                            .starts
+                            .push(u32::try_from(position + 1).unwrap_or(u32::MAX));
+                    }
                 }
             }
         }
@@ -309,9 +316,7 @@ fn search_blocks(
     candidates
         .iter()
         .map(|&index| {
-            let (start, end) = entries[index].range();
-            let found =
-                &wanted[&(resolved[index].as_str(), end - start + 1)][entries[index].hash()];
+            let found = &wanted[resolved[index].as_str()][&block_len(index)][entries[index].hash()];
             let search = match found.count {
                 0 => Search::NoMatch,
                 1 => Search::One(found.starts[0]),

@@ -3,3 +3,6 @@ version = 1
 format = "lcov"
 report = "target/coverage/lcov.info"
 +++
+
+src/atomic_write.rs:44 e5f732ef53f5 Removes the temporary file after a failed write or rename (full disk, I/O error), which tests cannot cause without root
+src/paths.rs:119 d3552e1e5938 Reached only when the candidate changes between the two metadata calls, a race tests cannot set up

@@ -130,15 +130,13 @@ fn find_closing_delimiter(text: &str) -> Option<(usize, usize)> {
 }
 
 fn is_inside_token(tokens: &mut Peekable<Lexer<'_>>, offset: usize) -> bool {
-    while let Some(token) = tokens.peek() {
-        let span = token.span();
-        if span.end() > offset {
-            return span.start() < offset;
-        }
-        tokens.next();
-    }
-
-    false
+    while tokens
+        .next_if(|token| token.span().end() <= offset)
+        .is_some()
+    {}
+    tokens
+        .peek()
+        .is_some_and(|token| token.span().start() < offset)
 }
 
 fn read_config(table: &Table) -> Result<Config, FrontmatterError> {

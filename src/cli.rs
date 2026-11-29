@@ -257,7 +257,7 @@ fn report_argument_error(
     let text = error.to_string();
     match error.kind() {
         ErrorKind::DisplayHelp | ErrorKind::DisplayVersion => {
-            let _ = write!(stdout, "{}", with_newline(text));
+            let _ = writeln!(stdout, "{}", text.trim_end());
             OK
         }
         _ if asks_for_json(args) => {
@@ -269,17 +269,10 @@ fn report_argument_error(
             report_error(&error, "", true, stderr)
         }
         _ => {
-            let _ = write!(stderr, "{}", with_newline(text));
+            let _ = writeln!(stderr, "{}", text.trim_end());
             CANNOT_RUN
         }
     }
-}
-
-fn with_newline(mut text: String) -> String {
-    if !text.ends_with('\n') {
-        text.push('\n');
-    }
-    text
 }
 
 fn asks_for_json(args: &[OsString]) -> bool {
