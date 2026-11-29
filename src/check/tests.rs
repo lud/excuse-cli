@@ -32,7 +32,7 @@ fn project(excuses: &str) -> TestDir {
 fn options(cwd: &str) -> CheckOptions {
     CheckOptions {
         cwd: cwd.to_string(),
-        file: None,
+        exfile: None,
     }
 }
 
@@ -211,7 +211,7 @@ mod paths_in_the_response {
     }
 
     #[test]
-    fn file_option_replaces_the_discovery() {
+    fn exfile_option_replaces_the_discovery() {
         let tmp = project("");
         tmp.file(
             "proj/lib/custom.txt",
@@ -223,7 +223,7 @@ mod paths_in_the_response {
         );
         let options = CheckOptions {
             cwd: tmp.path("proj"),
-            file: Some("lib/custom.txt".to_string()),
+            exfile: Some("lib/custom.txt".to_string()),
         };
         let response = run_with(&options).0.expect("check with a file option");
         assert_eq!(response.excuse_file, "lib/custom.txt");
@@ -235,11 +235,11 @@ mod paths_in_the_response {
     }
 
     #[test]
-    fn file_option_is_relative_to_the_current_directory() {
+    fn exfile_option_is_relative_to_the_current_directory() {
         let tmp = project("");
         let options = CheckOptions {
             cwd: tmp.path(""),
-            file: Some("proj/test-excuses.txt".to_string()),
+            exfile: Some("proj/test-excuses.txt".to_string()),
         };
         let response = run_with(&options).0.expect("check with a file option");
         assert_eq!(response.excuse_file, "proj/test-excuses.txt");
@@ -251,11 +251,11 @@ mod paths_in_the_response {
     }
 
     #[test]
-    fn file_option_may_be_absolute() {
+    fn exfile_option_may_be_absolute() {
         let tmp = project("");
         let options = CheckOptions {
             cwd: tmp.dir("elsewhere"),
-            file: Some(tmp.path("proj/test-excuses.txt")),
+            exfile: Some(tmp.path("proj/test-excuses.txt")),
         };
         let response = run_with(&options).0.expect("check with a file option");
         assert_eq!(response.excuse_file, "../proj/test-excuses.txt");
@@ -662,11 +662,11 @@ mod errors {
     }
 
     #[test]
-    fn file_option_naming_a_missing_file() {
+    fn exfile_option_naming_a_missing_file() {
         let tmp = project("");
         let options = CheckOptions {
             cwd: tmp.path("proj/lib"),
-            file: Some("custom.txt".to_string()),
+            exfile: Some("custom.txt".to_string()),
         };
         match error(&options) {
             Error::ExcuseFileMissing { path } => assert_eq!(path, tmp.path("proj/lib/custom.txt")),
@@ -675,11 +675,11 @@ mod errors {
     }
 
     #[test]
-    fn file_option_naming_a_directory() {
+    fn exfile_option_naming_a_directory() {
         let tmp = project("");
         let options = CheckOptions {
             cwd: tmp.path("proj"),
-            file: Some("lib".to_string()),
+            exfile: Some("lib".to_string()),
         };
         match error(&options) {
             Error::ExcuseFileUnreadable { path, .. } => assert_eq!(path, tmp.path("proj/lib")),

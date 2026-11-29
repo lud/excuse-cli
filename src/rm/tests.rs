@@ -24,7 +24,7 @@ fn project(body: &str) -> TestDir {
 fn options(cwd: &str, ranges: &[&str]) -> RmOptions {
     RmOptions {
         cwd: cwd.to_string(),
-        file: None,
+        exfile: None,
         ranges: ranges.iter().map(|range| range.to_string()).collect(),
         if_exists: false,
     }
@@ -437,14 +437,14 @@ mod removing {
     }
 
     #[test]
-    fn file_option() {
+    fn exfile_option() {
         let tmp = project(&format!("lib/a.ex:3 {H1} r\n"));
         tmp.file(
             "proj/config/custom.txt",
             format!("{FRONTMATTER}../lib/a.ex:3 {H2} custom\n"),
         );
         let response = run(&RmOptions {
-            file: Some("config/custom.txt".to_string()),
+            exfile: Some("config/custom.txt".to_string()),
             ..options(&tmp.path("proj"), &["lib/a.ex:3"])
         });
         assert_eq!(
@@ -1091,10 +1091,10 @@ mod errors {
     }
 
     #[test]
-    fn missing_file_option_target() {
+    fn missing_exfile_option_target() {
         let tmp = project("");
         let err = error(&RmOptions {
-            file: Some("nope.txt".to_string()),
+            exfile: Some("nope.txt".to_string()),
             ..options(&tmp.path("proj"), &["lib/a.ex:1"])
         });
         assert_eq!(err.code(), "excuse_file_missing");

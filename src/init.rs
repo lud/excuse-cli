@@ -11,7 +11,7 @@ use crate::paths::{self, EXCUSE_FILE_NAME};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InitOptions {
     pub cwd: String,
-    pub file: Option<String>,
+    pub exfile: Option<String>,
     pub format: Option<String>,
     pub report: Option<String>,
     pub all_defaults: bool,
@@ -29,7 +29,7 @@ pub fn init(options: &InitOptions) -> Result<InitResponse, Error> {
     let (format, report) = check_arguments(options)?;
     let cwd = options.cwd.as_str();
 
-    let excuse_path = paths::resolve(cwd, options.file.as_deref().unwrap_or(EXCUSE_FILE_NAME));
+    let excuse_path = paths::resolve(cwd, options.exfile.as_deref().unwrap_or(EXCUSE_FILE_NAME));
     let report_path = paths::resolve(cwd, report);
     let written_report = paths::relative(paths::parent_dir(&excuse_path), &report_path);
 

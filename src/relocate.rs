@@ -12,7 +12,7 @@ use crate::warning::Warning;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RelocateOptions {
     pub cwd: String,
-    pub file: Option<String>,
+    pub exfile: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
@@ -84,7 +84,7 @@ pub fn relocate(
     warn: &mut dyn FnMut(Warning),
 ) -> Result<RelocateResponse, Error> {
     let cwd = options.cwd.as_str();
-    let (excuse_path, mut document) = load_document(cwd, options.file.as_deref(), warn)?;
+    let (excuse_path, mut document) = load_document(cwd, options.exfile.as_deref(), warn)?;
     let root = paths::parent_dir(&excuse_path).to_string();
 
     let entries: Vec<Entry> = document

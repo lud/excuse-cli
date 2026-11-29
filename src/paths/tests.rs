@@ -473,7 +473,7 @@ mod parent_dir {
     }
 
     #[test]
-    fn parent_of_a_resolved_file_option() {
+    fn parent_of_a_resolved_exfile_option() {
         let file = resolve("/home/user/proj/lib", "../excuses/custom.txt");
         assert_eq!(parent_dir(&file), "/home/user/proj/excuses");
         let file = resolve("/home/user/proj", "test-excuses.txt");

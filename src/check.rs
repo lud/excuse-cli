@@ -13,7 +13,7 @@ use crate::warning::Warning;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CheckOptions {
     pub cwd: String,
-    pub file: Option<String>,
+    pub exfile: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
@@ -87,7 +87,7 @@ pub fn check(
     options: &CheckOptions,
     warn: &mut dyn FnMut(Warning),
 ) -> Result<CheckResponse, Error> {
-    let (excuse_path, document) = load_document(&options.cwd, options.file.as_deref(), warn)?;
+    let (excuse_path, document) = load_document(&options.cwd, options.exfile.as_deref(), warn)?;
     let root = paths::parent_dir(&excuse_path).to_string();
     let cwd = options.cwd.as_str();
 
@@ -200,11 +200,11 @@ pub fn check(
 
 pub(crate) fn load_document(
     cwd: &str,
-    file: Option<&str>,
+    exfile: Option<&str>,
     warn: &mut dyn FnMut(Warning),
 ) -> Result<(String, Document), Error> {
-    let excuse_path = match file {
-        Some(file) => paths::resolve(cwd, file),
+    let excuse_path = match exfile {
+        Some(exfile) => paths::resolve(cwd, exfile),
         None => paths::find_excuse_file(cwd)?,
     };
 

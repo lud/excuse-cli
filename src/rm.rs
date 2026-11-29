@@ -11,7 +11,7 @@ use crate::warning::Warning;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RmOptions {
     pub cwd: String,
-    pub file: Option<String>,
+    pub exfile: Option<String>,
     pub ranges: Vec<String>,
     pub if_exists: bool,
 }
@@ -71,7 +71,7 @@ pub fn rm(options: &RmOptions, warn: &mut dyn FnMut(Warning)) -> Result<RmRespon
     let requested = parse_arguments(options)?;
     let cwd = options.cwd.as_str();
 
-    let (excuse_path, mut document) = load_document(cwd, options.file.as_deref(), warn)?;
+    let (excuse_path, mut document) = load_document(cwd, options.exfile.as_deref(), warn)?;
     let root = paths::parent_dir(&excuse_path).to_string();
 
     let resolved: Vec<String> = document

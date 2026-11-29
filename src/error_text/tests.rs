@@ -705,7 +705,7 @@ mod add_errors {
     }
 
     #[test]
-    fn excuse_file_named_with_the_file_option() {
+    fn excuse_file_named_with_the_exfile_option() {
         let error = Error::AddRefused {
             path: abs("config/mes excuses été.txt"),
             problems: vec![in_proj("lib/a.ex", (3, 3), AddProblemKind::Blank)],

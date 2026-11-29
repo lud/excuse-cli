@@ -12,7 +12,7 @@ use std::os::unix::fs::symlink;
 fn options(cwd: &str, format: Option<&str>, report: Option<&str>) -> InitOptions {
     InitOptions {
         cwd: cwd.to_string(),
-        file: None,
+        exfile: None,
         format: format.map(str::to_string),
         report: report.map(str::to_string),
         all_defaults: false,
@@ -25,7 +25,7 @@ fn lcov(cwd: &str, report: &str) -> InitOptions {
 
 fn with_file(cwd: &str, file: &str, report: &str) -> InitOptions {
     InitOptions {
-        file: Some(file.to_string()),
+        exfile: Some(file.to_string()),
         ..lcov(cwd, report)
     }
 }
@@ -286,7 +286,7 @@ mod report_path {
 
     fn written_report(cwd: &str, file: Option<&str>, report: &str) -> (String, String) {
         let options = InitOptions {
-            file: file.map(str::to_string),
+            exfile: file.map(str::to_string),
             ..lcov(cwd, report)
         };
         let response = run(&options);
@@ -523,7 +523,7 @@ mod existing_path {
     }
 
     #[test]
-    fn existing_file_given_with_the_file_option() {
+    fn existing_file_given_with_the_exfile_option() {
         let tmp = TestDir::new();
         let cwd = tmp.dir("proj/lib");
         let path = tmp.file("proj/excuses.txt", "kept\n");
@@ -670,7 +670,7 @@ mod arguments {
         assert_eq!(read(&existing), "kept\n");
 
         let missing_dir = InitOptions {
-            file: Some("new/x.txt".to_string()),
+            exfile: Some("new/x.txt".to_string()),
             ..options(&cwd, None, None)
         };
         assert_invalid_arguments(

@@ -32,7 +32,7 @@ fn project(body: &str) -> TestDir {
 fn options(cwd: &str) -> RelocateOptions {
     RelocateOptions {
         cwd: cwd.to_string(),
-        file: None,
+        exfile: None,
     }
 }
 
@@ -474,7 +474,7 @@ mod moving {
     }
 
     #[test]
-    fn file_option() {
+    fn exfile_option() {
         let ab = h("a\nb");
         let tmp = project(&format!("lib/a.ex:1-2 {ab} root\n"));
         tmp.file("proj/lib/a.ex", "x\na\nb\n");
@@ -484,7 +484,7 @@ mod moving {
             format!("{FRONTMATTER}a.ex:1-2 {ab} custom\n"),
         );
         let response = run(&RelocateOptions {
-            file: Some("config/custom.txt".to_string()),
+            exfile: Some("config/custom.txt".to_string()),
             ..options(&tmp.path("proj"))
         });
         assert_eq!(response.excuse_file, "config/custom.txt");
@@ -1170,10 +1170,10 @@ mod errors {
     }
 
     #[test]
-    fn missing_file_option_target() {
+    fn missing_exfile_option_target() {
         let tmp = project("");
         let err = error(&RelocateOptions {
-            file: Some("nope.txt".to_string()),
+            exfile: Some("nope.txt".to_string()),
             ..options(&tmp.path("proj"))
         });
         assert_eq!(err.code(), "excuse_file_missing");

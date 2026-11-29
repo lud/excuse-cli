@@ -49,7 +49,7 @@ fn excuse(cwd: &str, args: &[&str]) -> Output {
 fn core_response(cwd: &str) -> crate::check::CheckResponse {
     let options = CheckOptions {
         cwd: cwd.to_string(),
-        file: None,
+        exfile: None,
     };
     check(&options, &mut |_| {}).expect("the core check")
 }
@@ -229,7 +229,7 @@ mod global_options {
     }
 
     #[test]
-    fn file_option_names_the_excuse_file() {
+    fn exfile_option_names_the_excuse_file() {
         let tmp = project("");
         tmp.file(
             "proj/lib/custom.txt",
@@ -238,11 +238,11 @@ mod global_options {
         tmp.file("proj/cover/lib.info", "SF:a.ex\nDA:1,1\nend_of_record\n");
         let cwd = tmp.path("proj");
         for args in [
-            ["--file", "lib/custom.txt", "check"],
+            ["--exfile", "lib/custom.txt", "check"],
             ["-f", "lib/custom.txt", "check"],
-            ["check", "--file", "lib/custom.txt"],
+            ["check", "--exfile", "lib/custom.txt"],
             ["check", "-f", "lib/custom.txt"],
-            ["check", "--file=lib/custom.txt", "--format=text"],
+            ["check", "--exfile=lib/custom.txt", "--format=text"],
         ] {
             let output = excuse(&cwd, &args);
             assert_eq!(output.code, OK, "args {args:?}: {}", output.stderr);
@@ -255,7 +255,7 @@ mod global_options {
     }
 
     #[test]
-    fn file_option_is_relative_to_the_current_directory() {
+    fn exfile_option_is_relative_to_the_current_directory() {
         let tmp = excused_project();
         let output = excuse(&tmp.path(""), &["-f", "proj/test-excuses.txt", "check"]);
         assert_eq!(output.code, OK);
@@ -269,7 +269,7 @@ mod global_options {
     }
 
     #[test]
-    fn file_option_with_spaces_and_unicode() {
+    fn exfile_option_with_spaces_and_unicode() {
         let tmp = project("");
         tmp.file(
             "proj/mes excuses été.txt",
@@ -332,7 +332,7 @@ mod errors {
     }
 
     #[test]
-    fn missing_file_option_target() {
+    fn missing_exfile_option_target() {
         let tmp = project("");
         let output = excuse(&tmp.path("proj"), &["-f", "nope.txt", "check"]);
         assert_eq!(output.code, CANNOT_RUN);
@@ -519,7 +519,7 @@ mod argument_errors {
 
     #[test]
     fn option_without_its_value() {
-        assert_usage_error(&["check", "--file"]);
+        assert_usage_error(&["check", "--exfile"]);
         assert_usage_error(&["check", "--format"]);
     }
 
@@ -528,8 +528,17 @@ mod argument_errors {
         assert_usage_error(&["--format", "text", "--format", "text", "check"]);
         assert_usage_error(&["check", "--format", "text", "--format", "text"]);
         assert_usage_error(&["-f", "a.txt", "-f", "b.txt", "check"]);
-        assert_usage_error(&["check", "-f", "a.txt", "--file", "b.txt"]);
+        assert_usage_error(&["check", "-f", "a.txt", "--exfile", "b.txt"]);
         assert_json_usage_error(&["check", "--format", "json", "--format", "json"]);
+    }
+
+    #[test]
+    fn file_is_not_an_alias_of_exfile() {
+        assert_usage_error(&["--file", "a.txt", "check"]);
+        assert_usage_error(&["check", "--file", "a.txt"]);
+        assert_usage_error(&["check", "--file=a.txt"]);
+        assert_usage_error(&["rm", "--file", "a.txt", "lib/a.ex:3"]);
+        assert_usage_error(&["init", "--file", "a.txt", "--all-defaults"]);
     }
 
     #[test]
@@ -544,7 +553,7 @@ mod argument_errors {
         assert_json_usage_error(&["--format=json", "chekc"]);
         assert_json_usage_error(&["check", "--nope", "--format", "json"]);
         assert_json_usage_error(&["check", "--format", "json", "extra"]);
-        assert_json_usage_error(&["check", "--format=json", "--file"]);
+        assert_json_usage_error(&["check", "--format=json", "--exfile"]);
     }
 
     #[test]
@@ -590,7 +599,7 @@ mod help_and_version {
             let help = assert_help(args);
             assert!(help.contains("check"), "{help}");
             assert!(help.contains("--format"), "{help}");
-            assert!(help.contains("--file"), "{help}");
+            assert!(help.contains("-f, --exfile"), "{help}");
             assert!(help.contains("excuse"), "{help}");
         }
     }
@@ -646,7 +655,7 @@ mod add_command {
     fn core_add(cwd: &str, ranges: &[&str], reason: &str) -> AddResponse {
         let options = AddOptions {
             cwd: cwd.to_string(),
-            file: None,
+            exfile: None,
             ranges: ranges.iter().map(|range| range.to_string()).collect(),
             reason: reason.to_string(),
             force: false,
@@ -806,7 +815,7 @@ mod add_command {
     }
 
     #[test]
-    fn file_option_names_the_excuse_file_to_write() {
+    fn exfile_option_names_the_excuse_file_to_write() {
         let tmp = project("");
         tmp.file("proj/custom.txt", FRONTMATTER);
         let output = excuse(
@@ -837,7 +846,7 @@ mod add_command {
                 "add",
                 "lib/a.ex:2-3",
                 "a reason",
-                "--file",
+                "--exfile",
                 "test-excuses.txt",
             ][..],
             &[
@@ -1287,7 +1296,7 @@ mod rm_command {
     fn core_rm(cwd: &str, ranges: &[&str], if_exists: bool) -> RmResponse {
         let options = RmOptions {
             cwd: cwd.to_string(),
-            file: None,
+            exfile: None,
             ranges: ranges.iter().map(|range| range.to_string()).collect(),
             if_exists,
         };
@@ -1508,7 +1517,7 @@ mod rm_command {
     }
 
     #[test]
-    fn file_option_names_the_excuse_file_to_write() {
+    fn exfile_option_names_the_excuse_file_to_write() {
         let tmp = excused_project();
         tmp.file(
             "proj/custom.txt",
@@ -1719,7 +1728,7 @@ mod rehash_command {
     fn core_rehash(cwd: &str, target: RehashTarget) -> RehashResponse {
         let options = RehashOptions {
             cwd: cwd.to_string(),
-            file: None,
+            exfile: None,
             target,
         };
         rehash(&options, &mut |_| {}).expect("the core rehash")
@@ -1862,7 +1871,7 @@ mod rehash_command {
     }
 
     #[test]
-    fn file_option() {
+    fn exfile_option() {
         let tmp = stale_project();
         tmp.file("proj/config/a.ex", "a\nb\n");
         tmp.file(
@@ -1871,7 +1880,7 @@ mod rehash_command {
         );
         let output = excuse(
             &tmp.path("proj"),
-            &["rehash", "--all", "--file", "config/custom.txt"],
+            &["rehash", "--all", "--exfile", "config/custom.txt"],
         );
         assert_eq!(output.code, OK, "{}", output.stderr);
         assert!(
@@ -2327,7 +2336,7 @@ mod relocate_command {
         let expected = relocate(
             &RelocateOptions {
                 cwd: unresolved_project().path("proj"),
-                file: None,
+                exfile: None,
             },
             &mut |_| {},
         )
@@ -2391,7 +2400,7 @@ mod relocate_command {
     }
 
     #[test]
-    fn file_option() {
+    fn exfile_option() {
         let tmp = moved_project();
         tmp.file("proj/config/a.ex", "y\na\nb\n");
         tmp.file(
@@ -2600,7 +2609,7 @@ mod init_command {
                 "init",
                 "--coverage-format=lcov",
                 "--coverage-report=../cover/lcov.info",
-                "--file",
+                "--exfile",
                 "../test-excuses.txt",
             ],
         );
@@ -2608,7 +2617,7 @@ mod init_command {
         std::fs::remove_file(tmp.path("proj/test-excuses.txt")).expect("removing the file");
         let response = init(&InitOptions {
             cwd: cwd.clone(),
-            file: Some("../test-excuses.txt".to_string()),
+            exfile: Some("../test-excuses.txt".to_string()),
             format: Some("lcov".to_string()),
             report: Some("../cover/lcov.info".to_string()),
             all_defaults: false,
@@ -2670,7 +2679,7 @@ mod init_command {
     }
 
     #[test]
-    fn file_option_before_or_after_the_command() {
+    fn exfile_option_before_or_after_the_command() {
         for args in [
             &[
                 "-f",
@@ -2687,7 +2696,7 @@ mod init_command {
                 "lcov",
                 "--coverage-report",
                 "cover/lcov.info",
-                "--file=x.txt",
+                "--exfile=x.txt",
             ][..],
         ] {
             let tmp = TestDir::new();

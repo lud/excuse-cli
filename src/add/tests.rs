@@ -41,7 +41,7 @@ fn project_with(frontmatter: &str, excuses: &str, report: &str) -> TestDir {
 fn options(cwd: &str, ranges: &[&str], reason: &str) -> AddOptions {
     AddOptions {
         cwd: cwd.to_string(),
-        file: None,
+        exfile: None,
         ranges: ranges.iter().map(|range| range.to_string()).collect(),
         reason: reason.to_string(),
         force: false,
@@ -581,11 +581,11 @@ mod paths {
     }
 
     #[test]
-    fn excuse_file_given_with_the_file_option() {
+    fn excuse_file_given_with_the_exfile_option() {
         let tmp = project("");
         let cwd = tmp.dir("elsewhere");
         let options = AddOptions {
-            file: Some("../proj/test-excuses.txt".to_string()),
+            exfile: Some("../proj/test-excuses.txt".to_string()),
             ..options(&cwd, &["../proj/lib/a.ex:2"], "r")
         };
         let response = run(&options);
@@ -1340,10 +1340,10 @@ mod errors {
     }
 
     #[test]
-    fn excuse_file_option_to_a_missing_file() {
+    fn exfile_option_to_a_missing_file() {
         let tmp = project("");
         let options = AddOptions {
-            file: Some("nope.txt".to_string()),
+            exfile: Some("nope.txt".to_string()),
             ..options(&tmp.path("proj"), &["lib/a.ex:2"], "r")
         };
         match error(&options) {

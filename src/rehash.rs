@@ -17,7 +17,7 @@ use crate::warning::Warning;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RehashOptions {
     pub cwd: String,
-    pub file: Option<String>,
+    pub exfile: Option<String>,
     pub target: RehashTarget,
 }
 
@@ -66,7 +66,7 @@ pub fn rehash(
     let cwd = options.cwd.as_str();
     let requested = parse_arguments(options)?;
 
-    let (excuse_path, mut document) = load_document(cwd, options.file.as_deref(), warn)?;
+    let (excuse_path, mut document) = load_document(cwd, options.exfile.as_deref(), warn)?;
     let root = paths::parent_dir(&excuse_path).to_string();
 
     let resolved: Vec<String> = document

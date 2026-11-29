@@ -34,7 +34,7 @@ fn project(body: &str) -> TestDir {
 fn options(cwd: &str, ranges: &[&str]) -> RehashOptions {
     RehashOptions {
         cwd: cwd.to_string(),
-        file: None,
+        exfile: None,
         target: RehashTarget::Ranges(ranges.iter().map(|range| range.to_string()).collect()),
     }
 }
@@ -42,7 +42,7 @@ fn options(cwd: &str, ranges: &[&str]) -> RehashOptions {
 fn all(cwd: &str) -> RehashOptions {
     RehashOptions {
         cwd: cwd.to_string(),
-        file: None,
+        exfile: None,
         target: RehashTarget::All,
     }
 }
@@ -50,7 +50,7 @@ fn all(cwd: &str) -> RehashOptions {
 fn in_file(cwd: &str, path: &str) -> RehashOptions {
     RehashOptions {
         cwd: cwd.to_string(),
-        file: None,
+        exfile: None,
         target: RehashTarget::In(path.to_string()),
     }
 }
@@ -390,7 +390,7 @@ mod by_range {
     }
 
     #[test]
-    fn file_option() {
+    fn exfile_option() {
         let tmp = project(&format!("lib/a.ex:1-2 {OLD} root\n"));
         tmp.file("proj/config/lib/a.ex", "a\nb\n");
         tmp.file(
@@ -398,7 +398,7 @@ mod by_range {
             format!("{FRONTMATTER}./lib/a.ex:1-2 {OLDER} custom\n"),
         );
         let response = run(&RehashOptions {
-            file: Some("config/custom.txt".to_string()),
+            exfile: Some("config/custom.txt".to_string()),
             ..options(&tmp.path("proj"), &["config/lib/a.ex:1-2"])
         });
         assert_eq!(
@@ -1181,10 +1181,10 @@ mod errors {
     }
 
     #[test]
-    fn missing_file_option_target() {
+    fn missing_exfile_option_target() {
         let tmp = project("");
         let err = error(&RehashOptions {
-            file: Some("nope.txt".to_string()),
+            exfile: Some("nope.txt".to_string()),
             ..all(&tmp.path("proj"))
         });
         assert_eq!(err.code(), "excuse_file_missing");

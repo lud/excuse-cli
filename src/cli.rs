@@ -25,8 +25,8 @@ use crate::rm_text::render_rm;
 struct Cli {
     #[arg(long, global = true, value_enum)]
     format: Option<Format>,
-    #[arg(short, long, global = true)]
-    file: Option<String>,
+    #[arg(short = 'f', long, global = true)]
+    exfile: Option<String>,
     #[command(subcommand)]
     command: Command,
 }
@@ -122,7 +122,7 @@ where
         Command::Check => {
             let options = CheckOptions {
                 cwd: cwd.clone(),
-                file: cli.file,
+                exfile: cli.exfile,
             };
             check(&options, &mut warn).map(|response| {
                 (
@@ -138,7 +138,7 @@ where
             let reason = arguments.pop().unwrap_or_default();
             let options = AddOptions {
                 cwd: cwd.clone(),
-                file: cli.file,
+                exfile: cli.exfile,
                 ranges: arguments,
                 reason,
                 force,
@@ -153,7 +153,7 @@ where
         Command::Relocate => {
             let options = RelocateOptions {
                 cwd: cwd.clone(),
-                file: cli.file,
+                exfile: cli.exfile,
             };
             relocate(&options, &mut warn).map(|response| {
                 (
@@ -169,7 +169,7 @@ where
         } => {
             let options = InitOptions {
                 cwd: cwd.clone(),
-                file: cli.file,
+                exfile: cli.exfile,
                 format: coverage_format,
                 report: coverage_report,
                 all_defaults,
@@ -184,7 +184,7 @@ where
         Command::Rm { ranges, if_exists } => {
             let options = RmOptions {
                 cwd: cwd.clone(),
-                file: cli.file,
+                exfile: cli.exfile,
                 ranges,
                 if_exists,
             };
@@ -207,7 +207,7 @@ where
             };
             let options = RehashOptions {
                 cwd: cwd.clone(),
-                file: cli.file,
+                exfile: cli.exfile,
                 target,
             };
             rehash(&options, &mut warn).map(|response| {
