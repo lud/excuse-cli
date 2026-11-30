@@ -622,6 +622,277 @@ mod help_and_version {
         }
     }
 
+    fn listed_commands(help: &str) -> Vec<String> {
+        help.split("Commands:\n")
+            .nth(1)
+            .unwrap_or_else(|| panic!("no command list: {help}"))
+            .lines()
+            .take_while(|line| line.starts_with("  "))
+            .map(|line| line.split_whitespace().next().unwrap_or("").to_string())
+            .collect()
+    }
+
+    #[test]
+    fn commands_are_listed_in_the_order_of_the_workflow() {
+        let help = assert_help(&["--help"]);
+        assert_eq!(
+            listed_commands(&help),
+            ["init", "check", "add", "rm", "relocate", "rehash", "help"],
+            "{help}"
+        );
+    }
+
+    fn command() -> clap::Command {
+        let mut command = <Cli as clap::CommandFactory>::command();
+        command.build();
+        command
+    }
+
+    fn subcommand<'a>(command: &'a clap::Command, name: &str) -> &'a clap::Command {
+        command
+            .find_subcommand(name)
+            .unwrap_or_else(|| panic!("no command {name}"))
+    }
+
+    fn argument<'a>(command: &'a clap::Command, id: &str) -> &'a clap::Arg {
+        command
+            .get_arguments()
+            .find(|argument| argument.get_id() == id)
+            .unwrap_or_else(|| panic!("no argument {id} in {}", command.get_name()))
+    }
+
+    fn help_of(argument: &clap::Arg) -> Option<String> {
+        argument.get_help().map(ToString::to_string)
+    }
+
+    fn value_names_of(argument: &clap::Arg) -> Option<Vec<String>> {
+        argument
+            .get_value_names()
+            .map(|names| names.iter().map(ToString::to_string).collect())
+    }
+
+    #[test]
+    fn help_of_the_program() {
+        assert_eq!(
+            command().get_about().map(ToString::to_string).as_deref(),
+            Some(
+                "Check a coverage report against the lines excused from testing, each with a reason"
+            )
+        );
+    }
+
+    #[test]
+    fn help_of_each_command() {
+        let command = command();
+        for (name, about) in [
+            (
+                "init",
+                "Create an excuse file pointing to the coverage report",
+            ),
+            (
+                "check",
+                "Check the coverage report against the excuse file and list every problem",
+            ),
+            (
+                "add",
+                "Excuse ranges of uncovered code, with one reason for all",
+            ),
+            ("rm", "Remove the entries at exactly these ranges"),
+            (
+                "relocate",
+                "Move stale entries to where their exact code now is in the same file",
+            ),
+            (
+                "rehash",
+                "Record the hash of the current code of entries whose code changed",
+            ),
+        ] {
+            assert_eq!(
+                subcommand(&command, name)
+                    .get_about()
+                    .map(ToString::to_string)
+                    .as_deref(),
+                Some(about),
+                "command {name}"
+            );
+        }
+    }
+
+    #[test]
+    fn help_and_placeholder_of_each_argument() {
+        let command = command();
+        let coverage_format_help = format!(
+            "Format of the coverage report (supported formats: {})",
+            crate::coverage_format::CoverageFormat::names().join(", ")
+        );
+        let cases: [(Option<&str>, &str, &str, Option<&str>); 12] = [
+            (
+                None,
+                "format",
+                "Output format, text by default",
+                Some("FORMAT"),
+            ),
+            (
+                None,
+                "exfile",
+                "Excuse file to use instead of the nearest test-excuses.txt; with init, the file to create",
+                Some("PATH"),
+            ),
+            (
+                Some("init"),
+                "coverage_format",
+                &coverage_format_help,
+                Some("NAME"),
+            ),
+            (
+                Some("init"),
+                "coverage_report",
+                "Path of the coverage report, which may not exist yet",
+                Some("PATH"),
+            ),
+            (
+                Some("init"),
+                "all_defaults",
+                "Also write the display limits with their default values",
+                None,
+            ),
+            (
+                Some("add"),
+                "arguments",
+                "Ranges to excuse (path:line or path:start-end), then the reason",
+                Some("RANGE... REASON"),
+            ),
+            (
+                Some("add"),
+                "force",
+                "Accept the ranges without reading the coverage report",
+                None,
+            ),
+            (
+                Some("rm"),
+                "ranges",
+                "Ranges of the entries to remove",
+                Some("RANGE"),
+            ),
+            (
+                Some("rm"),
+                "if_exists",
+                "Skip the ranges that match no entry instead of refusing the request",
+                None,
+            ),
+            (
+                Some("rehash"),
+                "ranges",
+                "Ranges of the entries to rehash",
+                Some("RANGE"),
+            ),
+            (
+                Some("rehash"),
+                "in_path",
+                "Rehash every entry of this source file",
+                Some("PATH"),
+            ),
+            (
+                Some("rehash"),
+                "all",
+                "Rehash every entry of the excuse file",
+                None,
+            ),
+        ];
+        for (name, id, help, value_name) in cases {
+            let owner = match name {
+                Some(name) => subcommand(&command, name),
+                None => &command,
+            };
+            let argument = argument(owner, id);
+            assert_eq!(help_of(argument).as_deref(), Some(help), "{name:?} {id}");
+            if let Some(value_name) = value_name {
+                assert_eq!(
+                    value_names_of(argument),
+                    Some(vec![value_name.to_string()]),
+                    "{name:?} {id}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn coverage_format_help_lists_the_registered_formats() {
+        let help = assert_help(&["init", "--help"]);
+        let formats = crate::coverage_format::CoverageFormat::names().join(", ");
+        assert!(
+            help.contains(&format!("(supported formats: {formats})")),
+            "{help}"
+        );
+    }
+
+    fn section<'a>(help: &'a str, heading: &str) -> Option<(usize, Vec<&'a str>)> {
+        let start = help.find(&format!("\n{heading}\n"))?;
+        let lines = help[start..]
+            .lines()
+            .skip(2)
+            .take_while(|line| line.starts_with("  "))
+            .collect();
+        Some((start, lines))
+    }
+
+    #[test]
+    fn global_options_have_their_own_heading_after_the_options_of_the_command() {
+        let help_args: [&[&str]; 7] = [
+            &["--help"],
+            &["init", "--help"],
+            &["check", "--help"],
+            &["add", "--help"],
+            &["rm", "--help"],
+            &["relocate", "--help"],
+            &["rehash", "--help"],
+        ];
+        for args in help_args {
+            let help = assert_help(args);
+            let (options_start, options) = section(&help, "Options:")
+                .unwrap_or_else(|| panic!("args {args:?}: no Options section: {help}"));
+            let (global_start, global) = section(&help, "Global options:")
+                .unwrap_or_else(|| panic!("args {args:?}: no Global options section: {help}"));
+            assert!(options_start < global_start, "args {args:?}: {help}");
+            for option in ["--format", "--exfile"] {
+                assert!(
+                    global.iter().any(|line| line.contains(option)),
+                    "args {args:?}: {option} not in Global options: {help}"
+                );
+                assert!(
+                    !options.iter().any(|line| line.contains(option)),
+                    "args {args:?}: {option} in Options: {help}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn every_command_argument_and_option_has_a_help_text() {
+        let command = command();
+        let mut missing = Vec::new();
+        let commands = std::iter::once(&command).chain(
+            command
+                .get_subcommands()
+                .filter(|subcommand| subcommand.get_name() != "help"),
+        );
+        for owner in commands {
+            let has_about = owner
+                .get_about()
+                .is_some_and(|about| !about.to_string().trim().is_empty());
+            if !has_about {
+                missing.push(owner.get_name().to_string());
+            }
+            for argument in owner.get_arguments() {
+                let has_help = help_of(argument).is_some_and(|help| !help.trim().is_empty());
+                if !has_help {
+                    missing.push(format!("{} {}", owner.get_name(), argument.get_id()));
+                }
+            }
+        }
+        assert_eq!(missing, Vec::<String>::new());
+    }
+
     #[test]
     fn help_is_text_even_when_json_is_asked() {
         let help = assert_help(&["--format", "json", "--help"]);

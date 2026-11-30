@@ -8,6 +8,7 @@ use crate::add::{AddOptions, add};
 use crate::add_text::render_add;
 use crate::check::{CheckOptions, check};
 use crate::check_text::render_check;
+use crate::coverage_format::CoverageFormat;
 use crate::error::Error;
 use crate::error_text::render_error;
 use crate::exit_codes::{CANNOT_RUN, OK};
@@ -21,11 +22,28 @@ use crate::rm::{RmOptions, rm};
 use crate::rm_text::render_rm;
 
 #[derive(Parser)]
-#[command(name = "excuse", version)]
+#[command(
+    name = "excuse",
+    version,
+    about = "Check a coverage report against the lines excused from testing, each with a reason"
+)]
 struct Cli {
-    #[arg(long, global = true, value_enum)]
+    #[arg(
+        long,
+        global = true,
+        value_enum,
+        help_heading = "Global options",
+        help = "Output format, text by default"
+    )]
     format: Option<Format>,
-    #[arg(short = 'f', long, global = true)]
+    #[arg(
+        short = 'f',
+        long,
+        global = true,
+        value_name = "PATH",
+        help_heading = "Global options",
+        help = "Excuse file to use instead of the nearest test-excuses.txt; with init, the file to create"
+    )]
     exfile: Option<String>,
     #[command(subcommand)]
     command: Command,
@@ -39,37 +57,76 @@ enum Format {
 
 #[derive(Subcommand)]
 enum Command {
-    Check,
-    Add {
-        #[arg(required = true, value_name = "RANGE... REASON")]
-        arguments: Vec<String>,
-        #[arg(long)]
-        force: bool,
-    },
-    Relocate,
+    #[command(about = "Create an excuse file pointing to the coverage report")]
     Init {
-        #[arg(long)]
+        #[arg(long, value_name = "NAME", help = coverage_format_help())]
         coverage_format: Option<String>,
-        #[arg(long)]
+        #[arg(
+            long,
+            value_name = "PATH",
+            help = "Path of the coverage report, which may not exist yet"
+        )]
         coverage_report: Option<String>,
-        #[arg(long)]
+        #[arg(long, help = "Also write the display limits with their default values")]
         all_defaults: bool,
     },
+    #[command(about = "Check the coverage report against the excuse file and list every problem")]
+    Check,
+    #[command(about = "Excuse ranges of uncovered code, with one reason for all")]
+    Add {
+        #[arg(
+            required = true,
+            value_name = "RANGE... REASON",
+            help = "Ranges to excuse (path:line or path:start-end), then the reason"
+        )]
+        arguments: Vec<String>,
+        #[arg(long, help = "Accept the ranges without reading the coverage report")]
+        force: bool,
+    },
+    #[command(about = "Remove the entries at exactly these ranges")]
     Rm {
-        #[arg(required = true, value_name = "RANGE")]
+        #[arg(
+            required = true,
+            value_name = "RANGE",
+            help = "Ranges of the entries to remove"
+        )]
         ranges: Vec<String>,
-        #[arg(long)]
+        #[arg(
+            long,
+            help = "Skip the ranges that match no entry instead of refusing the request"
+        )]
         if_exists: bool,
     },
-    #[command(group(ArgGroup::new("target").required(true).multiple(false)))]
+    #[command(about = "Move stale entries to where their exact code now is in the same file")]
+    Relocate,
+    #[command(
+        about = "Record the hash of the current code of entries whose code changed",
+        group(ArgGroup::new("target").required(true).multiple(false))
+    )]
     Rehash {
-        #[arg(group = "target", value_name = "RANGE")]
+        #[arg(
+            group = "target",
+            value_name = "RANGE",
+            help = "Ranges of the entries to rehash"
+        )]
         ranges: Vec<String>,
-        #[arg(long = "in", group = "target", value_name = "PATH")]
+        #[arg(
+            long = "in",
+            group = "target",
+            value_name = "PATH",
+            help = "Rehash every entry of this source file"
+        )]
         in_path: Option<String>,
-        #[arg(long, group = "target")]
+        #[arg(long, group = "target", help = "Rehash every entry of the excuse file")]
         all: bool,
     },
+}
+
+fn coverage_format_help() -> String {
+    format!(
+        "Format of the coverage report (supported formats: {})",
+        CoverageFormat::names().join(", ")
+    )
 }
 
 #[derive(serde::Serialize)]
