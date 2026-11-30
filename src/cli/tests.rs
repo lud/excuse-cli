@@ -989,7 +989,7 @@ mod add_command {
             ),
             (
                 &["add", "lib/a.ex:2", "Debug", "helper"][..],
-                "invalid range `Debug`: invalid block reference",
+                "invalid range `Debug`: expected `path:line` or `path:start-end`",
             ),
             (
                 &["add", "lib/a.ex:0", "a reason"][..],

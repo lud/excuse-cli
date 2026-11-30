@@ -420,7 +420,10 @@ mod arguments {
     fn end_before_start() {
         let tmp = project("");
         let message = invalid_arguments(&options(&tmp.path("proj"), &["lib/a.ex:3-2"], "r"));
-        assert_eq!(message, "invalid range `lib/a.ex:3-2`: invalid line range");
+        assert_eq!(
+            message,
+            "invalid range `lib/a.ex:3-2`: the end is before the start"
+        );
     }
 
     #[test]
@@ -431,7 +434,10 @@ mod arguments {
             &["lib/a.ex:2", "lib/a.ex", "lib/a.ex:3-2"],
             "r",
         ));
-        assert_eq!(message, "invalid range `lib/a.ex`: invalid block reference");
+        assert_eq!(
+            message,
+            "invalid range `lib/a.ex`: expected `path:line` or `path:start-end`"
+        );
     }
 
     #[test]

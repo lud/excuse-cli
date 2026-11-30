@@ -8,7 +8,7 @@ use crate::error::Error;
 use crate::excuse_document::CommentedEntry;
 use crate::excuse_entry::Entry;
 use crate::excuse_formatter::format_path;
-use crate::excuse_parser::parse_raw_block_ref;
+use crate::excuse_parser::parse_raw_range;
 use crate::exit_codes::Status;
 use crate::paths;
 use crate::warning::Warning;
@@ -212,7 +212,7 @@ pub fn add(options: &AddOptions, warn: &mut dyn FnMut(Warning)) -> Result<AddRes
 fn parse_arguments(options: &AddOptions) -> Result<(Vec<Requested>, String), Error> {
     let invalid = |message: String| Error::InvalidArguments { message };
 
-    if parse_raw_block_ref(&options.reason).is_ok() {
+    if parse_raw_range(&options.reason).is_ok() {
         return Err(invalid(format!(
             "the reason is missing: the last argument `{}` is a range",
             options.reason

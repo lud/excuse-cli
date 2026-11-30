@@ -1027,11 +1027,11 @@ mod arguments {
         );
         assert_eq!(
             invalid_arguments(&options(&cwd, &["lib/a.ex:1", "nope", "lib/a.ex:0"])),
-            "invalid range `nope`: invalid block reference"
+            "invalid range `nope`: expected `path:line` or `path:start-end`"
         );
         assert_eq!(
             invalid_arguments(&options(&cwd, &["lib/a.ex:5-2"])),
-            "invalid range `lib/a.ex:5-2`: invalid line range"
+            "invalid range `lib/a.ex:5-2`: the end is before the start"
         );
         assert_eq!(excuses(&tmp), format!("{FRONTMATTER}lib/a.ex:1 {H1} r\n"));
     }
@@ -1041,7 +1041,7 @@ mod arguments {
         let tmp = project("");
         assert_eq!(
             invalid_arguments(&if_exists(&tmp.path("proj"), &["lib/a.ex"])),
-            "invalid range `lib/a.ex`: invalid block reference"
+            "invalid range `lib/a.ex`: expected `path:line` or `path:start-end`"
         );
     }
 

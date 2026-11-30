@@ -6,38 +6,38 @@ use winnow::token::{one_of, take_till, take_while};
 
 #[derive(Error, Debug)]
 pub enum ParseError {
-    #[error("invalid block reference")]
-    InvalidBlockRef(String),
-    #[error("invalid line range")]
-    InvalidRange(String),
+    #[error("expected `path:line` or `path:start-end`")]
+    Malformed(String),
+    #[error("the end is before the start")]
+    EndBeforeStart(String),
     #[error("invalid line number")]
     InvalidLineNo(String),
 }
 
-pub(crate) fn parse_raw_block_ref(raw: &str) -> Result<(String, u32, u32), ParseError> {
+pub(crate) fn parse_raw_range(raw: &str) -> Result<(String, u32, u32), ParseError> {
     let (path, raw_lines) =
-        split_block_ref(raw).ok_or_else(|| ParseError::InvalidBlockRef(raw.to_string()))?;
+        split_range(raw).ok_or_else(|| ParseError::Malformed(raw.to_string()))?;
 
     let (start, finish) = lines
         .parse(raw_lines)
         .map_err(|_| ParseError::InvalidLineNo(raw.to_string()))?;
 
     if start > finish {
-        return Err(ParseError::InvalidRange(raw.to_string()));
+        return Err(ParseError::EndBeforeStart(raw.to_string()));
     }
 
     Ok((path, start, finish))
 }
 
-fn split_block_ref(raw: &str) -> Option<(String, &str)> {
+fn split_range(raw: &str) -> Option<(String, &str)> {
     if raw.starts_with('"') {
-        quoted_block_ref.parse(raw).ok()
+        quoted_range.parse(raw).ok()
     } else {
-        split_unquoted_block_ref(raw)
+        split_unquoted_range(raw)
     }
 }
 
-fn split_unquoted_block_ref(raw: &str) -> Option<(String, &str)> {
+fn split_unquoted_range(raw: &str) -> Option<(String, &str)> {
     let (path, raw_lines) = raw.rsplit_once(':')?;
 
     if path.is_empty() || path.contains(":\"") {
@@ -47,7 +47,7 @@ fn split_unquoted_block_ref(raw: &str) -> Option<(String, &str)> {
     Some((path.to_string(), raw_lines))
 }
 
-fn quoted_block_ref<'i>(input: &mut &'i str) -> winnow::Result<(String, &'i str)> {
+fn quoted_range<'i>(input: &mut &'i str) -> winnow::Result<(String, &'i str)> {
     (terminated(quoted_path, ':'), take_till(0.., ':')).parse_next(input)
 }
 

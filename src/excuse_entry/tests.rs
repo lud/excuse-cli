@@ -445,11 +445,11 @@ mod range_errors {
         ));
         assert!(matches!(
             parse_line("a.ex:5-3 a1b2c3d4e5f6 r"),
-            Err(EntryError::InvalidRange(ParseError::InvalidRange(_)))
+            Err(EntryError::InvalidRange(ParseError::EndBeforeStart(_)))
         ));
         assert!(matches!(
             parse_line("a.ex a1b2c3d4e5f6 r"),
-            Err(EntryError::InvalidRange(ParseError::InvalidBlockRef(_)))
+            Err(EntryError::InvalidRange(ParseError::Malformed(_)))
         ));
     }
 

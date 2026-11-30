@@ -1,9 +1,9 @@
 use super::*;
-use crate::excuse_parser::parse_raw_block_ref;
+use crate::excuse_parser::parse_raw_range;
 
 fn assert_round_trip(path: &str, range: (u32, u32)) {
     let formatted = format_path(path, range);
-    match parse_raw_block_ref(&formatted) {
+    match parse_raw_range(&formatted) {
         Ok(parsed) => assert_eq!(
             parsed,
             (path.to_string(), range.0, range.1),
@@ -230,7 +230,7 @@ mod round_trip {
     const RANGES: &[(u32, u32)] = &[(1, 1), (3, 3), (10, 14), (1, 4294967295)];
 
     #[test]
-    fn formatted_block_refs_parse_back() {
+    fn formatted_ranges_parse_back() {
         for path in PATHS {
             for range in RANGES {
                 assert_round_trip(path, *range);

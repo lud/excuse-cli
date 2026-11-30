@@ -5,6 +5,7 @@ use crate::entry_checks::EntryCheckError;
 use crate::excuse_document::{DocumentError, LineError};
 use crate::excuse_entry::EntryError;
 use crate::excuse_frontmatter::FrontmatterError;
+use crate::excuse_parser::ParseError;
 use crate::paths::DiscoveryError;
 use std::io;
 
@@ -308,6 +309,30 @@ mod causes {
              \x20 line 6: missing hash\n\
              \x20 line 9: missing reason\n\
              \x20 line 120: invalid hash: \"nothash\"\n"
+        );
+    }
+
+    #[test]
+    fn invalid_ranges_of_the_excuse_file_name_the_problem() {
+        let invalid_range = |line, error| LineError {
+            line,
+            error: EntryError::InvalidRange(error),
+        };
+        let error = Error::ExcuseFileInvalid {
+            path: abs("test-excuses.txt"),
+            source: DocumentError::InvalidLines(vec![
+                invalid_range(6, ParseError::Malformed("lib/a.ex".to_string())),
+                invalid_range(7, ParseError::EndBeforeStart("lib/a.ex:5-2".to_string())),
+                invalid_range(8, ParseError::InvalidLineNo("lib/a.ex:0".to_string())),
+            ]),
+        };
+        assert_eq!(
+            render_error(&error, CWD),
+            "error: invalid excuse file test-excuses.txt\n\
+             \x20 caused by: the excuse file has 3 invalid lines\n\
+             \x20 line 6: invalid range: expected `path:line` or `path:start-end`\n\
+             \x20 line 7: invalid range: the end is before the start\n\
+             \x20 line 8: invalid range: invalid line number\n"
         );
     }
 

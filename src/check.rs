@@ -5,7 +5,7 @@ use crate::entry_checks::{self, EntryProblem};
 use crate::error::Error;
 use crate::excuse_document::{CommentedEntry, Document, format_document, parse_document};
 use crate::excuse_formatter::format_path;
-use crate::excuse_parser::parse_raw_block_ref;
+use crate::excuse_parser::parse_raw_range;
 use crate::exit_codes::Status;
 use crate::paths;
 use crate::warning::Warning;
@@ -247,7 +247,7 @@ pub(crate) fn parse_requested_ranges(
     }
     let mut requested = Vec::new();
     for raw in ranges {
-        let (path, start, end) = parse_raw_block_ref(raw)
+        let (path, start, end) = parse_raw_range(raw)
             .map_err(|error| invalid(format!("invalid range `{raw}`: {error}")))?;
         requested.push(Requested {
             resolved: paths::resolve(cwd, &path),

@@ -1,33 +1,33 @@
 use super::*;
 
 fn parse(raw: &str) -> (String, u32, u32) {
-    match parse_raw_block_ref(raw) {
+    match parse_raw_range(raw) {
         Ok(parsed) => parsed,
         Err(err) => panic!("expected {raw:?} to parse, got {err:?}"),
     }
 }
 
-fn assert_invalid_block_ref(raw: &str) {
-    let result = parse_raw_block_ref(raw);
+fn assert_malformed_range(raw: &str) {
+    let result = parse_raw_range(raw);
     assert!(
-        matches!(result, Err(ParseError::InvalidBlockRef(_))),
-        "expected {raw:?} to be an invalid block ref, got {result:?}"
+        matches!(result, Err(ParseError::Malformed(_))),
+        "expected {raw:?} to be a malformed range, got {result:?}"
     );
 }
 
 fn assert_invalid_line_no(raw: &str) {
-    let result = parse_raw_block_ref(raw);
+    let result = parse_raw_range(raw);
     assert!(
         matches!(result, Err(ParseError::InvalidLineNo(_))),
         "expected {raw:?} to have an invalid line number, got {result:?}"
     );
 }
 
-fn assert_invalid_range(raw: &str) {
-    let result = parse_raw_block_ref(raw);
+fn assert_end_before_start(raw: &str) {
+    let result = parse_raw_range(raw);
     assert!(
-        matches!(result, Err(ParseError::InvalidRange(_))),
-        "expected {raw:?} to have an invalid range, got {result:?}"
+        matches!(result, Err(ParseError::EndBeforeStart(_))),
+        "expected {raw:?} to end before its start, got {result:?}"
     );
 }
 
@@ -35,7 +35,7 @@ fn block(path: &str, start: u32, end: u32) -> (String, u32, u32) {
     (path.to_string(), start, end)
 }
 
-mod raw_block_ref_lines {
+mod raw_range_lines {
     use super::*;
 
     #[test]
@@ -86,8 +86,8 @@ mod raw_block_ref_lines {
 
     #[test]
     fn end_before_start_is_invalid() {
-        assert_invalid_range("a.ex:14-10");
-        assert_invalid_range("a.ex:2-1");
+        assert_end_before_start("a.ex:14-10");
+        assert_end_before_start("a.ex:2-1");
     }
 
     #[test]
@@ -148,24 +148,24 @@ mod raw_block_ref_lines {
     }
 }
 
-mod raw_block_ref_unquoted_path {
+mod raw_range_unquoted_path {
     use super::*;
 
     #[test]
     fn missing_colon_is_invalid() {
-        assert_invalid_block_ref("lib/a.ex");
-        assert_invalid_block_ref("lib/a.ex12");
+        assert_malformed_range("lib/a.ex");
+        assert_malformed_range("lib/a.ex12");
     }
 
     #[test]
     fn empty_input_is_invalid() {
-        assert_invalid_block_ref("");
+        assert_malformed_range("");
     }
 
     #[test]
     fn empty_path_is_invalid() {
-        assert_invalid_block_ref(":12");
-        assert_invalid_block_ref(":1-3");
+        assert_malformed_range(":12");
+        assert_malformed_range(":1-3");
     }
 
     #[test]
@@ -251,7 +251,7 @@ mod raw_block_ref_unquoted_path {
     }
 }
 
-mod raw_block_ref_quoted_path {
+mod raw_range_quoted_path {
     use super::*;
 
     #[test]
@@ -361,38 +361,38 @@ mod raw_block_ref_quoted_path {
 
     #[test]
     fn empty_quoted_path_is_invalid() {
-        assert_invalid_block_ref(r#""":3"#);
+        assert_malformed_range(r#""":3"#);
     }
 
     #[test]
     fn unterminated_quote_is_invalid() {
-        assert_invalid_block_ref(r#""a.ex:3"#);
-        assert_invalid_block_ref(r#""a.ex\":3"#);
-        assert_invalid_block_ref(r#"""#);
+        assert_malformed_range(r#""a.ex:3"#);
+        assert_malformed_range(r#""a.ex\":3"#);
+        assert_malformed_range(r#"""#);
     }
 
     #[test]
     fn missing_colon_after_quoted_path_is_invalid() {
-        assert_invalid_block_ref(r#""a.ex""#);
-        assert_invalid_block_ref(r#""a.ex"3"#);
-        assert_invalid_block_ref(r#""a:b""#);
+        assert_malformed_range(r#""a.ex""#);
+        assert_malformed_range(r#""a.ex"3"#);
+        assert_malformed_range(r#""a:b""#);
     }
 
     #[test]
     fn whole_range_inside_the_quotes_is_invalid() {
-        assert_invalid_block_ref(r#""a.ex:3""#);
-        assert_invalid_block_ref(r#""a.ex:3-4""#);
-        assert_invalid_block_ref(r#""C:\\lib\\a.ex:3""#);
+        assert_malformed_range(r#""a.ex:3""#);
+        assert_malformed_range(r#""a.ex:3-4""#);
+        assert_malformed_range(r#""C:\\lib\\a.ex:3""#);
     }
 
     #[test]
     fn text_between_closing_quote_and_colon_is_invalid() {
-        assert_invalid_block_ref(r#""a.ex"b:3"#);
-        assert_invalid_block_ref(r#""a.ex" :3"#);
-        assert_invalid_block_ref(r#""a"":3"#);
-        assert_invalid_block_ref(r#""a""b":3"#);
-        assert_invalid_block_ref(r#""a:b"x:3"#);
-        assert_invalid_block_ref(r#""a"b:c":3"#);
+        assert_malformed_range(r#""a.ex"b:3"#);
+        assert_malformed_range(r#""a.ex" :3"#);
+        assert_malformed_range(r#""a"":3"#);
+        assert_malformed_range(r#""a""b":3"#);
+        assert_malformed_range(r#""a:b"x:3"#);
+        assert_malformed_range(r#""a"b:c":3"#);
     }
 
     #[test]
@@ -400,32 +400,32 @@ mod raw_block_ref_quoted_path {
         assert_invalid_line_no(r#""a.ex":"#);
         assert_invalid_line_no(r#""a.ex":0"#);
         assert_invalid_line_no(r#""a.ex": 3"#);
-        assert_invalid_range(r#""a.ex":5-3"#);
+        assert_end_before_start(r#""a.ex":5-3"#);
     }
 
     #[test]
     fn quoted_path_must_be_the_only_segment() {
-        assert_invalid_block_ref(r#""foo":"bar":123"#);
-        assert_invalid_block_ref(r#""a.ex":3:4"#);
-        assert_invalid_block_ref(r#""a:b.ex":3:4"#);
-        assert_invalid_block_ref(r#""a":b:3"#);
-        assert_invalid_block_ref(r#"a:"b":3"#);
-        assert_invalid_block_ref(r#"a:"b.ex:3"#);
-        assert_invalid_block_ref(r#""a"::3"#);
-        assert_invalid_block_ref(r#"::"a":3"#);
+        assert_malformed_range(r#""foo":"bar":123"#);
+        assert_malformed_range(r#""a.ex":3:4"#);
+        assert_malformed_range(r#""a:b.ex":3:4"#);
+        assert_malformed_range(r#""a":b:3"#);
+        assert_malformed_range(r#"a:"b":3"#);
+        assert_malformed_range(r#"a:"b.ex:3"#);
+        assert_malformed_range(r#""a"::3"#);
+        assert_malformed_range(r#"::"a":3"#);
     }
 
     #[test]
     fn unknown_escape_is_invalid() {
-        assert_invalid_block_ref(r#""a\qb.ex":3"#);
-        assert_invalid_block_ref(r#""a\ b.ex":3"#);
-        assert_invalid_block_ref(r#""a\'b.ex":3"#);
+        assert_malformed_range(r#""a\qb.ex":3"#);
+        assert_malformed_range(r#""a\ b.ex":3"#);
+        assert_malformed_range(r#""a\'b.ex":3"#);
     }
 
     #[test]
     fn escapes_from_json_and_toml_1_1_are_invalid() {
-        assert_invalid_block_ref(r#""a\/b.ex":3"#);
-        assert_invalid_block_ref(r#""a\x41.ex":3"#);
+        assert_malformed_range(r#""a\/b.ex":3"#);
+        assert_malformed_range(r#""a\x41.ex":3"#);
     }
 
     #[test]
@@ -436,44 +436,44 @@ mod raw_block_ref_quoted_path {
 
     #[test]
     fn escape_character_escape_is_invalid() {
-        assert_invalid_block_ref(r#""a\eb.ex":3"#);
+        assert_malformed_range(r#""a\eb.ex":3"#);
     }
 
     #[test]
     fn truncated_unicode_escape_is_invalid() {
-        assert_invalid_block_ref(r#""a\u00e":3"#);
-        assert_invalid_block_ref(r#""a\U0001F60":3"#);
-        assert_invalid_block_ref(r#""a\u":3"#);
+        assert_malformed_range(r#""a\u00e":3"#);
+        assert_malformed_range(r#""a\U0001F60":3"#);
+        assert_malformed_range(r#""a\u":3"#);
     }
 
     #[test]
     fn non_hex_unicode_escape_is_invalid() {
-        assert_invalid_block_ref(r#""a\u00g9":3"#);
-        assert_invalid_block_ref(r#""a\u+0e9":3"#);
+        assert_malformed_range(r#""a\u00g9":3"#);
+        assert_malformed_range(r#""a\u+0e9":3"#);
     }
 
     #[test]
     fn unicode_escape_outside_scalar_values_is_invalid() {
-        assert_invalid_block_ref(r#""a\uD800":3"#);
-        assert_invalid_block_ref(r#""a\uDFFF":3"#);
-        assert_invalid_block_ref(r#""a\U00110000":3"#);
-        assert_invalid_block_ref(r#""a\UFFFFFFFF":3"#);
+        assert_malformed_range(r#""a\uD800":3"#);
+        assert_malformed_range(r#""a\uDFFF":3"#);
+        assert_malformed_range(r#""a\U00110000":3"#);
+        assert_malformed_range(r#""a\UFFFFFFFF":3"#);
     }
 
     #[test]
     fn backslash_at_end_of_input_is_invalid() {
-        assert_invalid_block_ref(r#""a\"#);
+        assert_malformed_range(r#""a\"#);
     }
 
     #[test]
     fn literal_control_characters_are_invalid() {
-        assert_invalid_block_ref("\"a\nb.ex\":3");
-        assert_invalid_block_ref("\"a\rb.ex\":3");
-        assert_invalid_block_ref("\"a\r\nb.ex\":3");
-        assert_invalid_block_ref("\"a\0b.ex\":3");
-        assert_invalid_block_ref("\"a\u{8}b.ex\":3");
-        assert_invalid_block_ref("\"a\u{1b}b.ex\":3");
-        assert_invalid_block_ref("\"a\u{1f}b.ex\":3");
-        assert_invalid_block_ref("\"a\u{7f}b.ex\":3");
+        assert_malformed_range("\"a\nb.ex\":3");
+        assert_malformed_range("\"a\rb.ex\":3");
+        assert_malformed_range("\"a\r\nb.ex\":3");
+        assert_malformed_range("\"a\0b.ex\":3");
+        assert_malformed_range("\"a\u{8}b.ex\":3");
+        assert_malformed_range("\"a\u{1b}b.ex\":3");
+        assert_malformed_range("\"a\u{1f}b.ex\":3");
+        assert_malformed_range("\"a\u{7f}b.ex\":3");
     }
 }

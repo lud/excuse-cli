@@ -1132,7 +1132,7 @@ mod arguments {
                 &cwd,
                 &["lib/a.ex:1", "lib/a.ex:5-2", "lib/a.ex:0"]
             )),
-            "invalid range `lib/a.ex:5-2`: invalid line range"
+            "invalid range `lib/a.ex:5-2`: the end is before the start"
         );
         assert_eq!(excuses(&tmp), format!("{FRONTMATTER}lib/a.ex:1 {OLD} r\n"));
     }

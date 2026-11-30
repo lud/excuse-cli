@@ -1,7 +1,7 @@
 use thiserror::Error;
 
 use crate::excuse_formatter::{format_path, needs_quotes};
-use crate::excuse_parser::{ParseError, parse_raw_block_ref};
+use crate::excuse_parser::{ParseError, parse_raw_range};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Entry {
@@ -19,7 +19,7 @@ impl Entry {
         reason: &str,
     ) -> Result<Entry, EntryError> {
         if path.is_empty() {
-            return Err(EntryError::InvalidRange(ParseError::InvalidBlockRef(
+            return Err(EntryError::InvalidRange(ParseError::Malformed(
                 path.to_string(),
             )));
         }
@@ -31,7 +31,7 @@ impl Entry {
             )));
         }
         if start > end {
-            return Err(EntryError::InvalidRange(ParseError::InvalidRange(
+            return Err(EntryError::InvalidRange(ParseError::EndBeforeStart(
                 format_path(path, range),
             )));
         }
@@ -109,7 +109,7 @@ pub(crate) fn parse_line(line: &str) -> Result<Line, EntryError> {
 
 fn parse_entry(line: &str) -> Result<Entry, EntryError> {
     let (raw_range, rest) = split_range_field(line);
-    let (path, start, end) = parse_raw_block_ref(raw_range).map_err(EntryError::InvalidRange)?;
+    let (path, start, end) = parse_raw_range(raw_range).map_err(EntryError::InvalidRange)?;
 
     if !raw_range.starts_with('"') && needs_quotes(&path) {
         return Err(EntryError::PathNeedsQuotes(path));

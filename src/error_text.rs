@@ -7,7 +7,7 @@ use crate::entry_checks::EntryCheckError;
 use crate::error::Error;
 use crate::excuse_document::DocumentError;
 use crate::excuse_formatter::format_path;
-use crate::excuse_parser::parse_raw_block_ref;
+use crate::excuse_parser::parse_raw_range;
 use crate::paths::{self, DiscoveryError};
 use crate::rehash::{RehashEntryProblem, RehashProblem};
 use crate::rm::RangeNotFound;
@@ -85,7 +85,7 @@ fn error_path(error: &Error) -> Option<&str> {
 
 fn relative_range(range: &str, cwd: &str) -> String {
     let (path, start, end) =
-        parse_raw_block_ref(range).expect("the core writes ranges the parser reads back");
+        parse_raw_range(range).expect("the core writes ranges the parser reads back");
     format_path(&paths::relative(cwd, &path), (start, end))
 }
 
