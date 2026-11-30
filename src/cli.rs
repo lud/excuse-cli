@@ -239,9 +239,9 @@ fn encode<T: serde::Serialize>(response: &T, json: bool, render: fn(&T) -> Strin
 
 fn report_error(error: &Error, cwd: &str, json: bool, stderr: &mut dyn Write) -> i32 {
     if json {
-        if let Ok(text) = serde_json::to_string(&ErrorDocument { error }) {
-            let _ = writeln!(stderr, "{text}");
-        }
+        let text = serde_json::to_string(&ErrorDocument { error })
+            .expect("errors serialize to JSON without failing");
+        let _ = writeln!(stderr, "{text}");
     } else {
         let _ = write!(stderr, "{}", render_error(error, cwd));
     }

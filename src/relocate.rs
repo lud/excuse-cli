@@ -163,18 +163,17 @@ pub fn relocate(
     };
     let mut blocked: HashMap<usize, (u32, u32)> = HashMap::new();
     loop {
-        let refused: Vec<usize> = moving
+        let refused: Vec<(usize, (u32, u32))> = moving
             .iter()
             .filter(|&(&index, &target)| !staying_at(&moving, index, target).is_empty())
-            .map(|(&index, _)| index)
+            .map(|(&index, &target)| (index, target))
             .collect();
         if refused.is_empty() {
             break;
         }
-        for index in refused {
-            if let Some(target) = moving.remove(&index) {
-                blocked.insert(index, target);
-            }
+        for (index, target) in refused {
+            moving.remove(&index);
+            blocked.insert(index, target);
         }
     }
 
