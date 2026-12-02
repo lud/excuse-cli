@@ -9,4 +9,5 @@ src/coverage_command.rs:27-31 0ea1af8e5e66 The command fails to start or to be w
 src/coverage_command.rs:68 9838f6eca730 The command fails to start or to be waited for only when the system refuses a process or a pipe (no sh, resource limits), which tests cannot cause
 src/coverage_command.rs:97 b00f11f57212 End of file before the end marker needs the write of the marker to fail, which tests cannot cause
 src/coverage_command.rs:99-100 97358f16a632 A read of the pipe is interrupted or fails only on a signal or a system error, which tests cannot cause
+src/mailbox.rs:50 c35020154890 The type of a listed entry comes with the listing or fails only on a system error or a race, which tests cannot cause
 src/paths.rs:119 d3552e1e5938 Reached only when the candidate changes between the two metadata calls, a race tests cannot set up

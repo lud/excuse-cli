@@ -22,6 +22,7 @@ pub mod excuse_parser;
 pub mod exit_codes;
 pub mod init;
 pub mod init_text;
+pub mod mailbox;
 pub mod paths;
 pub mod rehash;
 pub mod rehash_text;

@@ -1208,3 +1208,21 @@ mod coverage_command_errors {
         );
     }
 }
+
+mod hook_errors {
+    use super::*;
+
+    #[test]
+    fn state_unusable_names_the_path_relative_to_the_current_directory_and_its_cause() {
+        assert_eq!(
+            render_error(
+                &Error::HookStateUnusable {
+                    path: "/tmp/excuse-1000/claude-code/abc/mailbox".to_string(),
+                    source: io_error(),
+                },
+                CWD
+            ),
+            "error: cannot use the state of the hook at ../../../tmp/excuse-1000/claude-code/abc/mailbox\n  caused by: permission denied\n"
+        );
+    }
+}

@@ -826,3 +826,47 @@ mod coverage_command_errors {
         );
     }
 }
+
+mod hook_errors {
+    use super::*;
+    use serde_json::json;
+
+    fn unusable() -> Error {
+        Error::HookStateUnusable {
+            path: "/tmp/excuse-1000/claude-code/abc/mailbox".to_string(),
+            source: io_error(),
+        }
+    }
+
+    #[test]
+    fn code() {
+        assert_eq!(unusable().code(), "hook_state_unusable");
+    }
+
+    #[test]
+    fn message_names_the_path_and_keeps_the_cause() {
+        assert_eq!(
+            unusable().to_string(),
+            "cannot use the state of the hook at /tmp/excuse-1000/claude-code/abc/mailbox"
+        );
+        assert_eq!(
+            unusable().source().expect("a source").to_string(),
+            "permission denied"
+        );
+    }
+
+    #[test]
+    fn json() {
+        assert_eq!(
+            serde_json::to_value(unusable()).expect("encoding"),
+            json!({
+                "code": "hook_state_unusable",
+                "message": "cannot use the state of the hook at /tmp/excuse-1000/claude-code/abc/mailbox",
+                "details": {
+                    "path": "/tmp/excuse-1000/claude-code/abc/mailbox",
+                    "cause": "permission denied",
+                },
+            })
+        );
+    }
+}

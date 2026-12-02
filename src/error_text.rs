@@ -77,7 +77,8 @@ fn error_path(error: &Error) -> Option<&str> {
         | Error::Report(ReportError::SourceUnreadable { path, .. })
         | Error::Report(ReportError::LineZero { path })
         | Error::Source(EntryCheckError::Unreadable { path, .. })
-        | Error::CoverageReportNotUpdated { path } => Some(path),
+        | Error::CoverageReportNotUpdated { path }
+        | Error::HookStateUnusable { path, .. } => Some(path),
         Error::Report(ReportError::NotConfigured { .. })
         | Error::CurrentDirUnavailable
         | Error::InvalidArguments { .. }

@@ -71,6 +71,12 @@ pub enum Error {
     },
     #[error("the coverage command did not write the coverage report {path}")]
     CoverageReportNotUpdated { path: String },
+    #[error("cannot use the state of the hook at {path}")]
+    HookStateUnusable {
+        path: String,
+        #[source]
+        source: std::io::Error,
+    },
 }
 
 impl Error {
@@ -101,6 +107,7 @@ impl Error {
             Error::CoverageCommandNotConfigured => "coverage_command_not_configured",
             Error::CoverageCommandFailed { .. } => "coverage_command_failed",
             Error::CoverageReportNotUpdated { .. } => "coverage_report_not_updated",
+            Error::HookStateUnusable { .. } => "hook_state_unusable",
         }
     }
 }
@@ -261,6 +268,7 @@ impl serde::Serialize for Details<'_> {
                 state.end()
             }
             Error::CoverageReportNotUpdated { path } => path_only(serializer, path),
+            Error::HookStateUnusable { path, source } => path_and_cause(serializer, path, source),
         }
     }
 }
