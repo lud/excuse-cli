@@ -1,3 +1,4 @@
+use std::cell::RefCell;
 use std::ffi::OsString;
 use std::io::Write;
 
@@ -77,7 +78,13 @@ enum Command {
         all_defaults: bool,
     },
     #[command(about = "Check the coverage report against the excuse file and list every problem")]
-    Check,
+    Check {
+        #[arg(
+            long,
+            help = "Run the coverage command of the excuse file before checking"
+        )]
+        run_coverage: bool,
+    },
     #[command(about = "Excuse ranges of uncovered code, with one reason for all")]
     Add {
         #[arg(
@@ -176,18 +183,30 @@ where
         return report_error(&Error::CurrentDirUnavailable, "", json, stderr);
     };
 
+    // Warnings and the output of the coverage command both go to stderr during a check.
+    let shared_stderr: RefCell<&mut dyn Write> = RefCell::new(&mut *stderr);
     let mut warn = |warning| {
         if !json {
-            let _ = writeln!(stderr, "warning: {warning}");
+            let _ = writeln!(shared_stderr.borrow_mut(), "warning: {warning}");
         }
     };
     let result = match cli.command {
-        Command::Check => {
+        Command::Check { run_coverage } => {
             let options = CheckOptions {
                 cwd: cwd.clone(),
                 exfile: cli.exfile,
+                run_coverage,
             };
-            check(&options, &mut warn).map(|response| {
+            let mut output = CommandOutput {
+                stderr: &shared_stderr,
+                mid_line: false,
+            };
+            let result = check(&options, &mut warn, &mut output);
+            // An error starts on its own line, whatever the command wrote last.
+            if result.is_err() && output.mid_line {
+                let _ = writeln!(output);
+            }
+            result.map(|response| {
                 (
                     response.status.exit_code(),
                     encode(&response, json, render_check),
@@ -289,6 +308,25 @@ where
             code
         }
         Err(error) => report_error(&error, &cwd, json, stderr),
+    }
+}
+
+struct CommandOutput<'a, 'w> {
+    stderr: &'a RefCell<&'w mut dyn Write>,
+    mid_line: bool,
+}
+
+impl Write for CommandOutput<'_, '_> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        let written = self.stderr.borrow_mut().write(buf)?;
+        self.mid_line = buf[..written]
+            .last()
+            .map_or(self.mid_line, |&last| last != b'\n');
+        Ok(written)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.stderr.borrow_mut().flush()
     }
 }
 

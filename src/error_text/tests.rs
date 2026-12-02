@@ -1139,3 +1139,72 @@ mod init_errors {
         );
     }
 }
+
+mod coverage_command_errors {
+    use super::*;
+
+    fn failed(exit_code: Option<i32>, signal: Option<i32>, source: Option<io::Error>) -> Error {
+        Error::CoverageCommandFailed {
+            command: "mix coveralls.lcov".to_string(),
+            exit_code,
+            signal,
+            source,
+        }
+    }
+
+    #[test]
+    fn not_configured() {
+        assert_eq!(
+            render_error(&Error::CoverageCommandNotConfigured, CWD),
+            "error: the excuse file does not configure a coverage command, add coverage_command to its frontmatter\n"
+        );
+    }
+
+    #[test]
+    fn failed_with_an_exit_code_or_a_signal_has_no_cause() {
+        assert_eq!(
+            render_error(&failed(Some(3), None, None), CWD),
+            "error: the coverage command failed with exit code 3\n"
+        );
+        assert_eq!(
+            render_error(&failed(None, Some(15), None), CWD),
+            "error: the coverage command was killed by signal 15\n"
+        );
+    }
+
+    #[test]
+    fn command_that_cannot_start_prints_its_cause() {
+        assert_eq!(
+            render_error(&failed(None, None, Some(io_error())), CWD),
+            "error: cannot start the coverage command\n  caused by: permission denied\n"
+        );
+    }
+
+    #[test]
+    fn the_command_is_not_printed() {
+        let text = render_error(&failed(Some(1), None, None), CWD);
+        assert!(!text.contains("mix coveralls.lcov"), "{text}");
+    }
+
+    #[test]
+    fn report_not_updated_is_relative_to_the_current_directory() {
+        assert_eq!(
+            render_error(
+                &Error::CoverageReportNotUpdated {
+                    path: abs("cover/lcov.info")
+                },
+                CWD
+            ),
+            "error: the coverage command did not write the coverage report cover/lcov.info\n"
+        );
+        assert_eq!(
+            render_error(
+                &Error::CoverageReportNotUpdated {
+                    path: "/home/user/cover/lcov.info".to_string()
+                },
+                CWD
+            ),
+            "error: the coverage command did not write the coverage report ../cover/lcov.info\n"
+        );
+    }
+}

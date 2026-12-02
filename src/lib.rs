@@ -4,6 +4,7 @@ mod atomic_write;
 pub mod check;
 pub mod check_text;
 pub mod cli;
+mod coverage_command;
 pub mod coverage_comparison;
 pub mod coverage_format;
 pub mod coverage_lcov;

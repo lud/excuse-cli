@@ -1,4 +1,7 @@
+use std::io::Write;
+
 use crate::atomic_write::write_if_changed;
+use crate::coverage_command::run_coverage_command;
 use crate::coverage_comparison::{self, CoverageProblem, ExcusedRange};
 use crate::coverage_report::load_coverage;
 use crate::entry_checks::{self, EntryProblem};
@@ -14,6 +17,7 @@ use crate::warning::Warning;
 pub struct CheckOptions {
     pub cwd: String,
     pub exfile: Option<String>,
+    pub run_coverage: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
@@ -86,12 +90,16 @@ pub enum CoverageProblemReport {
 pub fn check(
     options: &CheckOptions,
     warn: &mut dyn FnMut(Warning),
+    output: &mut dyn Write,
 ) -> Result<CheckResponse, Error> {
     let (excuse_path, document) = load_document(&options.cwd, options.exfile.as_deref(), warn)?;
     let root = paths::parent_dir(&excuse_path).to_string();
     let cwd = options.cwd.as_str();
 
     let config = &document.frontmatter.config;
+    if options.run_coverage {
+        run_coverage_command(&root, config, output)?;
+    }
     let coverage = load_coverage(&root, config)?;
     let report_path = paths::resolve(&root, config.report.as_deref().unwrap_or_default());
 

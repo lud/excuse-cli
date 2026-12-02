@@ -149,7 +149,7 @@ fn read_config(table: &Table) -> Result<Config, FrontmatterError> {
         version,
         format: read_format(table)?,
         report: read_non_empty_string(table, KEY_REPORT)?,
-        coverage_command: read_non_empty_string(table, KEY_COVERAGE_COMMAND)?,
+        coverage_command: read_command(table, KEY_COVERAGE_COMMAND)?,
         max_coverage_problems_shown: read_limit(
             table,
             KEY_MAX_COVERAGE_PROBLEMS_SHOWN,
@@ -190,6 +190,13 @@ fn read_format(table: &Table) -> Result<Option<CoverageFormat>, FrontmatterError
         Some(name) => CoverageFormat::from_name(&name)
             .map(Some)
             .ok_or(FrontmatterError::UnknownFormat(name)),
+    }
+}
+
+fn read_command(table: &Table, key: &str) -> Result<Option<String>, FrontmatterError> {
+    match read_non_empty_string(table, key)? {
+        Some(value) if value.contains('\0') => Err(invalid_value(key)),
+        value => Ok(value),
     }
 }
 

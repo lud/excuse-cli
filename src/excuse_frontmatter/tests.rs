@@ -730,6 +730,17 @@ mod value_errors {
     }
 
     #[test]
+    fn coverage_command_holding_a_nul_character() {
+        for toml in [
+            "coverage_command = \"true \\u0000\"\n",
+            "coverage_command = \"\\u0000\"\n",
+            "coverage_command = \"mix test\\u0000; mix coveralls.lcov\"\n",
+        ] {
+            assert_invalid_value(&format!("version = 1\n{toml}"), "coverage_command");
+        }
+    }
+
+    #[test]
     fn invalid_coverage_command_is_reported_after_the_version() {
         assert_unsupported_version("version = 2\ncoverage_command = \"\"\n", 2);
         assert_invalid_version("version = 0\ncoverage_command = 3\n");

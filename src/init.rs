@@ -73,8 +73,15 @@ fn check_arguments(options: &InitOptions) -> Result<(CoverageFormat, &str), Erro
     if report.is_empty() {
         return Err(invalid("--coverage-report is empty".to_string()));
     }
-    if options.coverage_command.as_deref() == Some("") {
-        return Err(invalid("--coverage-command is empty".to_string()));
+    if let Some(command) = options.coverage_command.as_deref() {
+        if command.is_empty() {
+            return Err(invalid("--coverage-command is empty".to_string()));
+        }
+        if command.contains('\0') {
+            return Err(invalid(
+                "--coverage-command contains a NUL character".to_string(),
+            ));
+        }
     }
     Ok((format, report))
 }

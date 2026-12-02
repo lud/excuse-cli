@@ -76,10 +76,13 @@ fn error_path(error: &Error) -> Option<&str> {
         | Error::Report(ReportError::SourceNotFound { path })
         | Error::Report(ReportError::SourceUnreadable { path, .. })
         | Error::Report(ReportError::LineZero { path })
-        | Error::Source(EntryCheckError::Unreadable { path, .. }) => Some(path),
+        | Error::Source(EntryCheckError::Unreadable { path, .. })
+        | Error::CoverageReportNotUpdated { path } => Some(path),
         Error::Report(ReportError::NotConfigured { .. })
         | Error::CurrentDirUnavailable
-        | Error::InvalidArguments { .. } => None,
+        | Error::InvalidArguments { .. }
+        | Error::CoverageCommandNotConfigured
+        | Error::CoverageCommandFailed { .. } => None,
     }
 }
 

@@ -57,6 +57,20 @@ pub enum Error {
     CurrentDirUnavailable,
     #[error("{message}")]
     InvalidArguments { message: String },
+    #[error(
+        "the excuse file does not configure a coverage command, add coverage_command to its frontmatter"
+    )]
+    CoverageCommandNotConfigured,
+    #[error("{}", coverage_command_failed_message(*exit_code, *signal))]
+    CoverageCommandFailed {
+        command: String,
+        exit_code: Option<i32>,
+        signal: Option<i32>,
+        #[source]
+        source: Option<std::io::Error>,
+    },
+    #[error("the coverage command did not write the coverage report {path}")]
+    CoverageReportNotUpdated { path: String },
 }
 
 impl Error {
@@ -84,7 +98,18 @@ impl Error {
             Error::AddRefused { .. } => "add_refused",
             Error::RmRefused { .. } => "rm_refused",
             Error::RehashRefused { .. } => "rehash_refused",
+            Error::CoverageCommandNotConfigured => "coverage_command_not_configured",
+            Error::CoverageCommandFailed { .. } => "coverage_command_failed",
+            Error::CoverageReportNotUpdated { .. } => "coverage_report_not_updated",
         }
+    }
+}
+
+fn coverage_command_failed_message(exit_code: Option<i32>, signal: Option<i32>) -> String {
+    match (exit_code, signal) {
+        (Some(code), _) => format!("the coverage command failed with exit code {code}"),
+        (None, Some(signal)) => format!("the coverage command was killed by signal {signal}"),
+        (None, None) => "cannot start the coverage command".to_string(),
     }
 }
 
@@ -217,9 +242,25 @@ impl serde::Serialize for Details<'_> {
                 state.serialize_field("problems", problems)?;
                 state.end()
             }
-            Error::CurrentDirUnavailable | Error::InvalidArguments { .. } => {
+            Error::CurrentDirUnavailable
+            | Error::InvalidArguments { .. }
+            | Error::CoverageCommandNotConfigured => {
                 serializer.serialize_struct("Details", 0)?.end()
             }
+            Error::CoverageCommandFailed {
+                command,
+                exit_code,
+                signal,
+                source,
+            } => {
+                let mut state = serializer.serialize_struct("Details", 4)?;
+                state.serialize_field("command", command)?;
+                state.serialize_field("exit_code", exit_code)?;
+                state.serialize_field("signal", signal)?;
+                state.serialize_field("cause", &source.as_ref().map(ToString::to_string))?;
+                state.end()
+            }
+            Error::CoverageReportNotUpdated { path } => path_only(serializer, path),
         }
     }
 }

@@ -649,3 +649,180 @@ mod init_errors {
         );
     }
 }
+
+mod coverage_command_errors {
+    use super::*;
+    use serde_json::json;
+
+    const COMMAND: &str = "cd .. && mix coveralls.lcov";
+
+    fn failed(exit_code: Option<i32>, signal: Option<i32>, source: Option<io::Error>) -> Error {
+        Error::CoverageCommandFailed {
+            command: COMMAND.to_string(),
+            exit_code,
+            signal,
+            source,
+        }
+    }
+
+    fn not_updated() -> Error {
+        Error::CoverageReportNotUpdated {
+            path: "/proj/cover/lcov.info".to_string(),
+        }
+    }
+
+    #[test]
+    fn codes() {
+        assert_eq!(
+            Error::CoverageCommandNotConfigured.code(),
+            "coverage_command_not_configured"
+        );
+        assert_eq!(
+            failed(Some(2), None, None).code(),
+            "coverage_command_failed"
+        );
+        assert_eq!(
+            failed(None, Some(9), None).code(),
+            "coverage_command_failed"
+        );
+        assert_eq!(
+            failed(None, None, Some(io_error())).code(),
+            "coverage_command_failed"
+        );
+        assert_eq!(not_updated().code(), "coverage_report_not_updated");
+    }
+
+    #[test]
+    fn not_configured_message_says_how_to_fix_it() {
+        assert_eq!(
+            Error::CoverageCommandNotConfigured.to_string(),
+            "the excuse file does not configure a coverage command, add coverage_command to its frontmatter"
+        );
+    }
+
+    #[test]
+    fn failed_message_says_how_the_command_failed() {
+        assert_eq!(
+            failed(Some(2), None, None).to_string(),
+            "the coverage command failed with exit code 2"
+        );
+        assert_eq!(
+            failed(Some(1), None, None).to_string(),
+            "the coverage command failed with exit code 1"
+        );
+        assert_eq!(
+            failed(Some(255), None, None).to_string(),
+            "the coverage command failed with exit code 255"
+        );
+        assert_eq!(
+            failed(None, Some(9), None).to_string(),
+            "the coverage command was killed by signal 9"
+        );
+        assert_eq!(
+            failed(None, None, Some(io_error())).to_string(),
+            "cannot start the coverage command"
+        );
+    }
+
+    #[test]
+    fn not_updated_message_names_the_report() {
+        assert_eq!(
+            not_updated().to_string(),
+            "the coverage command did not write the coverage report /proj/cover/lcov.info"
+        );
+    }
+
+    #[test]
+    fn only_a_command_that_cannot_start_has_a_cause() {
+        assert_eq!(
+            failed(None, None, Some(io_error()))
+                .source()
+                .expect("a source")
+                .to_string(),
+            "permission denied"
+        );
+        assert!(failed(Some(2), None, None).source().is_none());
+        assert!(failed(None, Some(9), None).source().is_none());
+        assert!(Error::CoverageCommandNotConfigured.source().is_none());
+        assert!(not_updated().source().is_none());
+    }
+
+    #[test]
+    fn not_configured_json_has_empty_details() {
+        assert_eq!(
+            serde_json::to_value(Error::CoverageCommandNotConfigured).expect("encoding"),
+            json!({
+                "code": "coverage_command_not_configured",
+                "message": "the excuse file does not configure a coverage command, add coverage_command to its frontmatter",
+                "details": {},
+            })
+        );
+    }
+
+    #[test]
+    fn failed_json_sets_one_of_exit_code_signal_and_cause() {
+        assert_eq!(
+            serde_json::to_value(failed(Some(2), None, None)).expect("encoding"),
+            json!({
+                "code": "coverage_command_failed",
+                "message": "the coverage command failed with exit code 2",
+                "details": {"command": COMMAND, "exit_code": 2, "signal": null, "cause": null},
+            })
+        );
+        assert_eq!(
+            serde_json::to_value(failed(None, Some(9), None)).expect("encoding"),
+            json!({
+                "code": "coverage_command_failed",
+                "message": "the coverage command was killed by signal 9",
+                "details": {"command": COMMAND, "exit_code": null, "signal": 9, "cause": null},
+            })
+        );
+        assert_eq!(
+            serde_json::to_value(failed(None, None, Some(io_error()))).expect("encoding"),
+            json!({
+                "code": "coverage_command_failed",
+                "message": "cannot start the coverage command",
+                "details": {
+                    "command": COMMAND,
+                    "exit_code": null,
+                    "signal": null,
+                    "cause": "permission denied",
+                },
+            })
+        );
+    }
+
+    #[test]
+    fn keys_of_a_failure_are_written_in_a_fixed_order() {
+        assert_eq!(
+            serde_json::to_string(&failed(Some(2), None, None)).expect("encoding"),
+            r#"{"code":"coverage_command_failed","message":"the coverage command failed with exit code 2","details":{"command":"cd .. && mix coveralls.lcov","exit_code":2,"signal":null,"cause":null}}"#
+        );
+    }
+
+    #[test]
+    fn command_is_encoded_as_written() {
+        let error = Error::CoverageCommandFailed {
+            command: "mix test\nmix coveralls.lcov \"x\" \\ ✓".to_string(),
+            exit_code: Some(1),
+            signal: None,
+            source: None,
+        };
+        assert_eq!(
+            serde_json::to_value(error).expect("encoding")["details"]["command"],
+            json!("mix test\nmix coveralls.lcov \"x\" \\ ✓")
+        );
+    }
+
+    #[test]
+    fn not_updated_json() {
+        assert_eq!(
+            serde_json::to_value(not_updated()).expect("encoding"),
+            json!({
+                "code": "coverage_report_not_updated",
+                "message": "the coverage command did not write the coverage report /proj/cover/lcov.info",
+                "details": {"path": "/proj/cover/lcov.info"},
+            })
+        );
+    }
+}

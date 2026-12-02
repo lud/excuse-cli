@@ -6,6 +6,7 @@ use crate::excuse_document::DocumentError;
 use crate::excuse_hasher;
 use crate::paths::DiscoveryError;
 use crate::test_support::{Locked, TestDir};
+use std::io;
 
 // Hashes of known blocks, established in the hasher tests.
 const A: &str = "e6c632b61e96"; // the line `a`
@@ -33,12 +34,17 @@ fn options(cwd: &str) -> CheckOptions {
     CheckOptions {
         cwd: cwd.to_string(),
         exfile: None,
+        run_coverage: false,
     }
 }
 
 fn run_with(options: &CheckOptions) -> (Result<CheckResponse, Error>, Vec<Warning>) {
     let mut warnings = Vec::new();
-    let result = check(options, &mut |warning| warnings.push(warning));
+    let result = check(
+        options,
+        &mut |warning| warnings.push(warning),
+        &mut io::sink(),
+    );
     (result, warnings)
 }
 
@@ -224,6 +230,7 @@ mod paths_in_the_response {
         let options = CheckOptions {
             cwd: tmp.path("proj"),
             exfile: Some("lib/custom.txt".to_string()),
+            run_coverage: false,
         };
         let response = run_with(&options).0.expect("check with a file option");
         assert_eq!(response.excuse_file, "lib/custom.txt");
@@ -240,6 +247,7 @@ mod paths_in_the_response {
         let options = CheckOptions {
             cwd: tmp.path(""),
             exfile: Some("proj/test-excuses.txt".to_string()),
+            run_coverage: false,
         };
         let response = run_with(&options).0.expect("check with a file option");
         assert_eq!(response.excuse_file, "proj/test-excuses.txt");
@@ -256,6 +264,7 @@ mod paths_in_the_response {
         let options = CheckOptions {
             cwd: tmp.dir("elsewhere"),
             exfile: Some(tmp.path("proj/test-excuses.txt")),
+            run_coverage: false,
         };
         let response = run_with(&options).0.expect("check with a file option");
         assert_eq!(response.excuse_file, "../proj/test-excuses.txt");
@@ -667,6 +676,7 @@ mod errors {
         let options = CheckOptions {
             cwd: tmp.path("proj/lib"),
             exfile: Some("custom.txt".to_string()),
+            run_coverage: false,
         };
         match error(&options) {
             Error::ExcuseFileMissing { path } => assert_eq!(path, tmp.path("proj/lib/custom.txt")),
@@ -680,6 +690,7 @@ mod errors {
         let options = CheckOptions {
             cwd: tmp.path("proj"),
             exfile: Some("lib".to_string()),
+            run_coverage: false,
         };
         match error(&options) {
             Error::ExcuseFileUnreadable { path, .. } => assert_eq!(path, tmp.path("proj/lib")),
@@ -1132,5 +1143,481 @@ mod json {
                 }],
             })
         );
+    }
+}
+
+mod run_coverage {
+    use super::*;
+    use std::fs;
+    use std::time::{Duration, Instant, SystemTime};
+
+    // Copies the report the test prepared in `lcov.src` to the configured path.
+    const WRITE_REPORT: &str = "mkdir -p cover && cp lcov.src cover/lcov.info";
+
+    fn frontmatter(command: &str) -> String {
+        let escaped = command.replace('\\', "\\\\").replace('"', "\\\"");
+        format!(
+            "+++\nversion = 1\nformat = \"lcov\"\nreport = \"cover/lcov.info\"\ncoverage_command = \"{escaped}\"\n+++\n"
+        )
+    }
+
+    // A project without a report: its coverage command is expected to write it.
+    fn coverage_project(command: &str) -> TestDir {
+        let tmp = TestDir::new();
+        tmp.file("proj/lib/a.ex", SOURCE);
+        tmp.file("proj/lcov.src", REPORT);
+        tmp.file("proj/test-excuses.txt", frontmatter(command));
+        tmp
+    }
+
+    // Writes the report with a modification time far in the past, so a rewrite
+    // within the same clock tick still changes it.
+    fn old_report(tmp: &TestDir) -> String {
+        let path = tmp.file("proj/cover/lcov.info", REPORT);
+        fs::File::options()
+            .write(true)
+            .open(&path)
+            .expect("opening the report")
+            .set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(946_684_800))
+            .expect("setting the modification time");
+        path
+    }
+
+    fn coverage_options(cwd: &str) -> CheckOptions {
+        CheckOptions {
+            cwd: cwd.to_string(),
+            exfile: None,
+            run_coverage: true,
+        }
+    }
+
+    struct Run {
+        result: Result<CheckResponse, Error>,
+        output: Vec<u8>,
+    }
+
+    fn run_coverage(options: &CheckOptions) -> Run {
+        let mut output = Vec::new();
+        let result = check(options, &mut |_| {}, &mut output);
+        Run { result, output }
+    }
+
+    fn response_of(run: Run) -> CheckResponse {
+        match run.result {
+            Ok(response) => response,
+            Err(err) => panic!(
+                "check failed: {err:?}, output: {}",
+                String::from_utf8_lossy(&run.output)
+            ),
+        }
+    }
+
+    fn error_of(run: Run) -> Error {
+        match run.result {
+            Err(err) => err,
+            Ok(response) => panic!("expected an error, got {response:?}"),
+        }
+    }
+
+    fn exists(path: &str) -> bool {
+        fs::exists(path).expect("looking at the path")
+    }
+
+    fn assert_failed(error: Error, exit_code: Option<i32>, signal: Option<i32>, command: &str) {
+        match error {
+            Error::CoverageCommandFailed {
+                command: reported,
+                exit_code: reported_code,
+                signal: reported_signal,
+                source,
+            } => {
+                assert_eq!(reported, command);
+                assert_eq!(reported_code, exit_code, "exit code of {command:?}");
+                assert_eq!(reported_signal, signal, "signal of {command:?}");
+                assert!(source.is_none(), "{source:?}");
+            }
+            other => panic!("expected a failed command, got {other:?}"),
+        }
+    }
+
+    fn assert_not_updated(error: Error, path: &str) {
+        match error {
+            Error::CoverageReportNotUpdated { path: reported } => assert_eq!(reported, path),
+            other => panic!("expected a report not updated, got {other:?}"),
+        }
+    }
+
+    mod running {
+        use super::*;
+
+        #[test]
+        fn the_report_the_command_writes_is_checked() {
+            let tmp = coverage_project(WRITE_REPORT);
+            let cwd = tmp.path("proj");
+            let response = response_of(run_coverage(&coverage_options(&cwd)));
+            assert_eq!(response.status, Status::ProblemsFound);
+            assert_eq!(
+                response.coverage_problems,
+                vec![uncovered("lib/a.ex:2-3", "lib/a.ex", (2, 3))]
+            );
+            assert_eq!(read_report(&tmp), REPORT);
+            assert_eq!(response, run(&cwd));
+        }
+
+        fn read_report(tmp: &TestDir) -> String {
+            fs::read_to_string(tmp.path("proj/cover/lcov.info")).expect("reading the report")
+        }
+
+        #[test]
+        fn a_passing_check() {
+            let tmp = coverage_project(WRITE_REPORT);
+            tmp.file(
+                "proj/test-excuses.txt",
+                format!("{}lib/a.ex:2-3 {A_B} a reason\n", frontmatter(WRITE_REPORT)),
+            );
+            let response = response_of(run_coverage(&coverage_options(&tmp.path("proj"))));
+            assert_eq!(response.status, Status::Ok);
+            assert_eq!(response.coverage_problems, vec![]);
+        }
+
+        #[test]
+        fn without_the_option_the_command_does_not_run() {
+            let tmp = coverage_project("touch ran");
+            old_report(&tmp);
+            let options = CheckOptions {
+                run_coverage: false,
+                ..coverage_options(&tmp.path("proj"))
+            };
+            let run = run_coverage(&options);
+            assert!(run.output.is_empty());
+            response_of(run);
+            assert!(!exists(&tmp.path("proj/ran")));
+        }
+
+        #[test]
+        fn runs_from_the_directory_of_the_excuse_file() {
+            let command = format!("pwd -P > where.txt && {WRITE_REPORT}");
+            let tmp = coverage_project(&command);
+            response_of(run_coverage(&coverage_options(&tmp.dir("proj/lib"))));
+            assert_eq!(
+                fs::read_to_string(tmp.path("proj/where.txt")).expect("reading where.txt"),
+                format!("{}\n", tmp.path("proj"))
+            );
+        }
+
+        #[test]
+        fn runs_from_the_directory_of_the_exfile_option() {
+            let tmp = TestDir::new();
+            tmp.file("proj/sub/lib/a.ex", SOURCE);
+            tmp.file("proj/sub/lcov.src", REPORT);
+            tmp.file(
+                "proj/sub/excuses.txt",
+                frontmatter(&format!("pwd -P > where.txt && {WRITE_REPORT}")),
+            );
+            let options = CheckOptions {
+                exfile: Some("sub/excuses.txt".to_string()),
+                ..coverage_options(&tmp.path("proj"))
+            };
+            let response = response_of(run_coverage(&options));
+            assert_eq!(response.report, "sub/cover/lcov.info");
+            assert_eq!(
+                fs::read_to_string(tmp.path("proj/sub/where.txt")).expect("reading where.txt"),
+                format!("{}\n", tmp.path("proj/sub"))
+            );
+        }
+
+        #[test]
+        fn shell_syntax_is_interpreted_by_sh() {
+            let command = "cd lib && cd .. && (mkdir -p cover; cp lcov.src \"cover/lcov.info\") && [ -n \"$PATH\" ]";
+            let tmp = coverage_project(command);
+            response_of(run_coverage(&coverage_options(&tmp.path("proj"))));
+        }
+
+        #[test]
+        fn stdin_is_closed() {
+            let tmp = coverage_project(&format!("cat > stdin.txt && {WRITE_REPORT}"));
+            response_of(run_coverage(&coverage_options(&tmp.path("proj"))));
+            assert_eq!(
+                fs::read_to_string(tmp.path("proj/stdin.txt")).expect("reading stdin.txt"),
+                ""
+            );
+        }
+
+        #[test]
+        fn processes_left_running_are_not_waited_for() {
+            let command = format!("echo before; sleep 10 & {WRITE_REPORT}; echo after");
+            let tmp = coverage_project(&command);
+            let start = Instant::now();
+            let run = run_coverage(&coverage_options(&tmp.path("proj")));
+            assert!(
+                start.elapsed() < Duration::from_secs(5),
+                "check waited {:?}",
+                start.elapsed()
+            );
+            assert_eq!(run.output, b"before\nafter\n");
+            response_of(run);
+        }
+    }
+
+    mod output {
+        use super::*;
+
+        #[test]
+        fn stdout_and_stderr_in_the_order_they_are_written() {
+            let command = format!("echo out; echo err >&2; echo out2; {WRITE_REPORT}");
+            let tmp = coverage_project(&command);
+            let run = run_coverage(&coverage_options(&tmp.path("proj")));
+            assert_eq!(run.output, b"out\nerr\nout2\n");
+            response_of(run);
+        }
+
+        #[test]
+        fn a_silent_command_writes_nothing() {
+            let tmp = coverage_project(WRITE_REPORT);
+            let run = run_coverage(&coverage_options(&tmp.path("proj")));
+            assert!(run.output.is_empty());
+            response_of(run);
+        }
+
+        #[test]
+        fn bytes_that_are_not_utf8_are_kept() {
+            let tmp = coverage_project(&format!("printf '\\377\\376\\n'; {WRITE_REPORT}"));
+            let run = run_coverage(&coverage_options(&tmp.path("proj")));
+            assert_eq!(run.output, [0xff, 0xfe, b'\n']);
+            response_of(run);
+        }
+
+        #[test]
+        fn large_output_on_both_streams() {
+            let command =
+                format!("head -c 1048576 /dev/zero; head -c 1048576 /dev/zero >&2; {WRITE_REPORT}");
+            let tmp = coverage_project(&command);
+            let run = run_coverage(&coverage_options(&tmp.path("proj")));
+            assert_eq!(run.output.len(), 2 * 1_048_576);
+            assert!(run.output.iter().all(|&byte| byte == 0));
+            response_of(run);
+        }
+
+        #[test]
+        fn output_of_a_failing_command() {
+            let tmp = coverage_project("echo 1 test failed; echo details >&2; exit 1");
+            let run = run_coverage(&coverage_options(&tmp.path("proj")));
+            assert_eq!(run.output, b"1 test failed\ndetails\n");
+            assert_failed(
+                error_of(run),
+                Some(1),
+                None,
+                "echo 1 test failed; echo details >&2; exit 1",
+            );
+        }
+    }
+
+    mod failures {
+        use super::*;
+
+        #[test]
+        fn non_zero_exit_codes() {
+            for code in [1, 2, 3, 126, 127, 255] {
+                let command = format!("{WRITE_REPORT}; exit {code}");
+                let tmp = coverage_project(&command);
+                let run = run_coverage(&coverage_options(&tmp.path("proj")));
+                assert_failed(error_of(run), Some(code), None, &command);
+            }
+        }
+
+        #[test]
+        fn command_not_found() {
+            let tmp = coverage_project("excuse-no-such-command-for-tests");
+            let run = run_coverage(&coverage_options(&tmp.path("proj")));
+            assert_failed(
+                error_of(run),
+                Some(127),
+                None,
+                "excuse-no-such-command-for-tests",
+            );
+        }
+
+        #[test]
+        fn killed_by_a_signal() {
+            for (command, signal) in [("kill -9 $$", 9), ("kill -TERM $$", 15)] {
+                let tmp = coverage_project(command);
+                let run = run_coverage(&coverage_options(&tmp.path("proj")));
+                assert_failed(error_of(run), None, Some(signal), command);
+            }
+        }
+
+        #[test]
+        fn a_failing_command_is_not_followed_by_the_check() {
+            let command = format!("{WRITE_REPORT}; exit 2");
+            let tmp = coverage_project(&command);
+            let run = run_coverage(&coverage_options(&tmp.path("proj")));
+            assert_failed(error_of(run), Some(2), None, &command);
+            assert!(exists(&tmp.path("proj/cover/lcov.info")));
+        }
+    }
+
+    mod report_not_updated {
+        use super::*;
+
+        #[test]
+        fn report_left_untouched() {
+            let tmp = coverage_project("true");
+            let report = old_report(&tmp);
+            let run = run_coverage(&coverage_options(&tmp.path("proj")));
+            assert_not_updated(error_of(run), &report);
+        }
+
+        #[test]
+        fn report_missing_after_the_run() {
+            let tmp = coverage_project("true");
+            let run = run_coverage(&coverage_options(&tmp.path("proj")));
+            assert_not_updated(error_of(run), &tmp.path("proj/cover/lcov.info"));
+        }
+
+        #[test]
+        fn report_removed_by_the_command() {
+            let tmp = coverage_project("rm cover/lcov.info");
+            let report = old_report(&tmp);
+            let run = run_coverage(&coverage_options(&tmp.path("proj")));
+            assert_not_updated(error_of(run), &report);
+            assert!(!exists(&report));
+        }
+
+        #[test]
+        fn path_is_resolved_against_the_excuse_file() {
+            let tmp = coverage_project("true");
+            let run = run_coverage(&coverage_options(&tmp.dir("proj/lib")));
+            assert_not_updated(error_of(run), &tmp.path("proj/cover/lcov.info"));
+        }
+
+        #[test]
+        fn report_that_cannot_be_looked_at_is_left_to_the_loading_of_the_report() {
+            let tmp = coverage_project(&format!("{WRITE_REPORT} && chmod 000 cover"));
+            let run = run_coverage(&coverage_options(&tmp.path("proj")));
+            let _unlock = Locked::new(&tmp.path("proj/cover"));
+            match error_of(run) {
+                Error::Report(ReportError::Unreadable { path, .. }) => {
+                    assert_eq!(path, tmp.path("proj/cover/lcov.info"))
+                }
+                other => panic!("expected an unreadable report, got {other:?}"),
+            }
+        }
+
+        #[test]
+        fn report_rewritten_with_the_same_content_is_updated() {
+            let tmp = coverage_project(WRITE_REPORT);
+            old_report(&tmp);
+            response_of(run_coverage(&coverage_options(&tmp.path("proj"))));
+        }
+
+        #[test]
+        fn report_only_touched_is_updated() {
+            let tmp = coverage_project("touch cover/lcov.info");
+            old_report(&tmp);
+            response_of(run_coverage(&coverage_options(&tmp.path("proj"))));
+        }
+    }
+
+    mod configuration {
+        use super::*;
+
+        #[test]
+        fn coverage_command_not_configured() {
+            let tmp = project("");
+            let run = run_coverage(&coverage_options(&tmp.path("proj")));
+            assert!(run.output.is_empty());
+            match error_of(run) {
+                Error::CoverageCommandNotConfigured => {}
+                other => panic!("expected no coverage command, got {other:?}"),
+            }
+        }
+
+        #[test]
+        fn report_not_configured_comes_first_and_nothing_runs() {
+            let tmp = coverage_project("touch ran");
+            tmp.file(
+                "proj/test-excuses.txt",
+                "+++\nversion = 1\nformat = \"lcov\"\ncoverage_command = \"touch ran\"\n+++\n",
+            );
+            match error_of(run_coverage(&coverage_options(&tmp.path("proj")))) {
+                Error::Report(ReportError::NotConfigured {
+                    missing_format: false,
+                    missing_report: true,
+                }) => {}
+                other => panic!("expected no report, got {other:?}"),
+            }
+            assert!(!exists(&tmp.path("proj/ran")));
+
+            tmp.file(
+                "proj/test-excuses.txt",
+                "+++\nversion = 1\nreport = \"cover/lcov.info\"\ncoverage_command = \"touch ran\"\n+++\n",
+            );
+            match error_of(run_coverage(&coverage_options(&tmp.path("proj")))) {
+                Error::Report(ReportError::NotConfigured {
+                    missing_format: true,
+                    missing_report: false,
+                }) => {}
+                other => panic!("expected no format, got {other:?}"),
+            }
+            assert!(!exists(&tmp.path("proj/ran")));
+        }
+
+        #[test]
+        fn report_not_configured_comes_before_the_coverage_command() {
+            let tmp = TestDir::new();
+            tmp.file("proj/test-excuses.txt", "+++\nversion = 1\n+++\n");
+            match error_of(run_coverage(&coverage_options(&tmp.path("proj")))) {
+                Error::Report(ReportError::NotConfigured { .. }) => {}
+                other => panic!("expected no report, got {other:?}"),
+            }
+        }
+
+        #[test]
+        fn invalid_excuse_file_runs_nothing() {
+            let tmp = coverage_project("touch ran");
+            tmp.file(
+                "proj/test-excuses.txt",
+                format!("{}not an entry\n", frontmatter("touch ran")),
+            );
+            match error_of(run_coverage(&coverage_options(&tmp.path("proj")))) {
+                Error::ExcuseFileInvalid { .. } => {}
+                other => panic!("expected an invalid excuse file, got {other:?}"),
+            }
+            assert!(!exists(&tmp.path("proj/ran")));
+        }
+
+        #[test]
+        fn warnings_are_sent_before_the_command_runs() {
+            let tmp = coverage_project("touch ran; exit 1");
+            tmp.file(
+                "proj/test-excuses.txt",
+                "+++\nversion = 1\nformat = \"lcov\"\nreport = \"cover/lcov.info\"\n\
+                 coverage_command = \"touch ran; exit 1\"\nfoo = 1\n+++\n",
+            );
+            let marker = tmp.path("proj/ran");
+            let mut ran_before_a_warning = Vec::new();
+            let mut output = Vec::new();
+            let result = check(
+                &coverage_options(&tmp.path("proj")),
+                &mut |warning| ran_before_a_warning.push((warning, exists(&marker))),
+                &mut output,
+            );
+            assert_failed(
+                result.expect_err("a failed command"),
+                Some(1),
+                None,
+                "touch ran; exit 1",
+            );
+            assert_eq!(
+                ran_before_a_warning,
+                vec![(
+                    Warning::UnknownFrontmatterKey {
+                        key: "foo".to_string()
+                    },
+                    false
+                )]
+            );
+            assert!(exists(&marker));
+        }
     }
 }

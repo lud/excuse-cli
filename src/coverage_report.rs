@@ -2,7 +2,7 @@ use std::collections::HashSet;
 
 use thiserror::Error;
 
-use crate::coverage_format::ReportParseError;
+use crate::coverage_format::{CoverageFormat, ReportParseError};
 use crate::coverage_model::{Coverage, ReportFile};
 use crate::excuse_frontmatter::Config;
 use crate::paths;
@@ -42,16 +42,18 @@ pub enum ReportError {
     LineZero { path: String },
 }
 
+pub(crate) fn configured_report(config: &Config) -> Result<(CoverageFormat, &str), ReportError> {
+    match (config.format, config.report.as_deref()) {
+        (Some(format), Some(report)) => Ok((format, report)),
+        (format, report) => Err(ReportError::NotConfigured {
+            missing_format: format.is_none(),
+            missing_report: report.is_none(),
+        }),
+    }
+}
+
 pub(crate) fn load_coverage(root: &str, config: &Config) -> Result<Coverage, ReportError> {
-    let (format, report) = match (config.format, config.report.as_deref()) {
-        (Some(format), Some(report)) => (format, report),
-        (format, report) => {
-            return Err(ReportError::NotConfigured {
-                missing_format: format.is_none(),
-                missing_report: report.is_none(),
-            });
-        }
-    };
+    let (format, report) = configured_report(config)?;
     let report_path = paths::resolve(root, report);
     let bytes = std::fs::read(&report_path).map_err(|source| {
         if source.kind() == std::io::ErrorKind::NotFound {

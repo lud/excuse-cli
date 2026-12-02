@@ -879,6 +879,38 @@ mod arguments {
     }
 
     #[test]
+    fn coverage_command_holding_a_nul_character() {
+        let tmp = TestDir::new();
+        let cwd = tmp.dir("proj");
+        for command in ["true \0", "\0", "mix test\0; mix coveralls.lcov"] {
+            assert_invalid_arguments(
+                &with_command(&cwd, command),
+                "--coverage-command contains a NUL character",
+            );
+        }
+        assert!(!fs::exists(tmp.path("proj/test-excuses.txt")).expect("looking at the path"));
+    }
+
+    #[test]
+    fn nul_character_comes_after_the_other_checks() {
+        let tmp = TestDir::new();
+        let cwd = tmp.dir("proj");
+        let with_nul = |options: InitOptions| InitOptions {
+            coverage_command: Some("true \0".to_string()),
+            ..options
+        };
+        assert_invalid_arguments(
+            &with_nul(options(&cwd, None, None)),
+            "missing --coverage-format and --coverage-report",
+        );
+        assert_invalid_arguments(
+            &with_nul(options(&cwd, Some("nope"), Some("cover/lcov.info"))),
+            r#"unknown coverage format "nope", supported formats: lcov"#,
+        );
+        assert_invalid_arguments(&with_nul(lcov(&cwd, "")), "--coverage-report is empty");
+    }
+
+    #[test]
     fn empty_coverage_command_comes_after_the_other_checks() {
         let tmp = TestDir::new();
         let cwd = tmp.dir("proj");
