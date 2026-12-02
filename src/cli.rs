@@ -10,8 +10,8 @@ use crate::add_text::render_add;
 use crate::check::{CheckOptions, check};
 use crate::check_text::render_check;
 use crate::claude_code_hook::{
-    StopOptions, StopOutcome, StopResponse, UserPromptSubmitOptions, UserPromptSubmitResponse,
-    stop, user_prompt_submit,
+    MAX_BLOCKS, StopOptions, StopOutcome, StopResponse, UserPromptSubmitOptions,
+    UserPromptSubmitResponse, stop, user_prompt_submit,
 };
 use crate::coverage_format::CoverageFormat;
 use crate::error::Error;
@@ -26,6 +26,7 @@ use crate::relocate_text::render_relocate;
 use crate::rm::{RmOptions, rm};
 use crate::rm_text::render_rm;
 
+const PROBLEMS_LEFT_MESSAGE: &str = "excuse: coverage problems remain after sending the agent back 5 times in this turn; run excuse check to see them";
 const PROBLEMS_INTRO: &str = "excuse check found problems in the coverage of the code. Test or remove the uncovered code and fix the entries; excuse only what no test can reach.";
 
 #[derive(Parser)]
@@ -426,11 +427,19 @@ fn stop_answer(response: StopResponse, cwd: &str) -> Option<serde_json::Value> {
     let mut messages = Vec::new();
     match response.outcome {
         StopOutcome::Skipped | StopOutcome::Ok => {}
-        StopOutcome::ProblemsFound(check) => {
-            let reason = format!("{PROBLEMS_INTRO}\n\n{}", render_check(&check).trim_end());
+        StopOutcome::ProblemsFound {
+            response,
+            sent_back,
+        } => {
+            let reason = format!(
+                "{PROBLEMS_INTRO}\n{}\n\n{}",
+                sent_back_line(sent_back),
+                render_check(&response).trim_end()
+            );
             answer.insert("decision".to_string(), "block".into());
             answer.insert("reason".to_string(), reason.into());
         }
+        StopOutcome::ProblemsLeft(_) => messages.push(PROBLEMS_LEFT_MESSAGE.to_string()),
         StopOutcome::CannotRun(error) => messages.push(system_message(&error, cwd)),
     }
     messages.extend(
@@ -443,6 +452,18 @@ fn stop_answer(response: StopResponse, cwd: &str) -> Option<serde_json::Value> {
         answer.insert("systemMessage".to_string(), messages.join("\n\n").into());
     }
     (!answer.is_empty()).then(|| answer.into())
+}
+
+fn sent_back_line(sent_back: u32) -> String {
+    let left = MAX_BLOCKS.saturating_sub(sent_back);
+    let times_left = match left {
+        0 => "this is the last time".to_string(),
+        1 => "at most 1 more time".to_string(),
+        _ => format!("at most {left} more times"),
+    };
+    format!(
+        "You were sent back {sent_back} of {MAX_BLOCKS} times in this turn, {times_left}. If you cannot fix the problems, explain why and end your turn without changing files."
+    )
 }
 
 fn system_message(error: &Error, cwd: &str) -> String {

@@ -3855,6 +3855,10 @@ mod hook_stop {
         }
 
         fn run(&self, args: &[&str]) -> Output {
+            self.run_input(args, r#"{"session_id":"abc","stop_hook_active":false}"#)
+        }
+
+        fn run_input(&self, args: &[&str], input: &str) -> Output {
             let mut stdout = Vec::new();
             let mut stderr = Vec::new();
             let mut argv = vec!["excuse"];
@@ -3863,7 +3867,7 @@ mod hook_stop {
                 argv,
                 &self.cwd(),
                 &self.tmp.path("temp"),
-                &mut &br#"{"session_id":"abc","stop_hook_active":false}"#[..],
+                &mut input.as_bytes(),
                 &mut stdout,
                 &mut stderr,
             );
@@ -3877,7 +3881,30 @@ mod hook_stop {
         fn stop(&self) -> Output {
             self.run(&STOP)
         }
+
+        fn continued_stop(&self) -> Output {
+            self.run_input(&STOP, r#"{"session_id":"abc","stop_hook_active":true}"#)
+        }
+
+        fn change_tree(&self) {
+            let n = fs::read_dir(self.cwd())
+                .expect("listing the project")
+                .count();
+            self.tmp.file(&format!("proj/work{n}.txt"), "work\n");
+        }
+
+        fn next_turn_context(&self) -> String {
+            let next_turn = self.run(&["hook", "claude-code", "user-prompt-submit"]);
+            answer(&next_turn)["hookSpecificOutput"]["additionalContext"]
+                .as_str()
+                .expect("the posted message")
+                .to_string()
+        }
     }
+
+    const FIRST_TIME: &str = "You were sent back 1 of 5 times in this turn, at most 4 more times. If you cannot fix the problems, explain why and end your turn without changing files.";
+    const CAP_MESSAGE: &str = "excuse: coverage problems remain after sending the agent back 5 times in this turn; run excuse check to see them";
+    const LEFT_INTRO: &str = "excuse check still found problems in the coverage of the code after sending you back 5 times in your previous turn. Fix them if they belong to the current work, otherwise tell the user.";
 
     fn answer(output: &Output) -> Value {
         assert_eq!(output.code, OK, "{}", output.stderr);
@@ -3889,11 +3916,14 @@ mod hook_stop {
         assert_eq!(output.stdout, "");
     }
 
-    fn problems_reason(cwd: &str) -> String {
-        format!(
-            "{PROBLEMS_INTRO}\n\n{}",
-            render_check(&core_response(cwd)).trim_end_matches('\n')
-        )
+    fn check_text(cwd: &str) -> String {
+        render_check(&core_response(cwd))
+            .trim_end_matches('\n')
+            .to_string()
+    }
+
+    fn problems_reason(cwd: &str, line: &str) -> String {
+        format!("{PROBLEMS_INTRO}\n{line}\n\n{}", check_text(cwd))
     }
 
     #[test]
@@ -3902,7 +3932,7 @@ mod hook_stop {
         let output = setup.stop();
         assert_eq!(
             answer(&output),
-            json!({"decision": "block", "reason": problems_reason(&setup.cwd())})
+            json!({"decision": "block", "reason": problems_reason(&setup.cwd(), FIRST_TIME)})
         );
         assert_eq!(output.stderr, "", "the output of the command is kept out");
     }
@@ -3919,7 +3949,7 @@ mod hook_stop {
             .as_str()
             .expect("a reason")
             .to_string();
-        assert_eq!(reason, problems_reason(&setup.cwd()));
+        assert_eq!(reason, problems_reason(&setup.cwd(), FIRST_TIME));
         assert!(!reason.contains("lib/a.ex:2-3"), "{reason}");
     }
 
@@ -4032,14 +4062,91 @@ mod hook_stop {
         let _locked = read_only_session(&setup);
         let value = answer(&setup.stop());
         assert_eq!(value["decision"], "block");
-        assert_eq!(value["reason"], problems_reason(&setup.cwd()));
+        assert_eq!(value["reason"], problems_reason(&setup.cwd(), FIRST_TIME));
         let message = value["systemMessage"].as_str().expect("a system message");
-        let prefix = format!(
-            "excuse: cannot use the state of the hook at ../temp/excuse-{}/claude-code/abc/stop-state\n  caused by: ",
-            setup.uid
-        );
-        assert!(message.starts_with(&prefix), "{message}");
+        let parts: Vec<&str> = message.split("\n\n").collect();
+        assert_eq!(parts.len(), 2, "{message}");
+        for (part, file) in parts.iter().zip(["stop-state", "stop-blocks"]) {
+            let prefix = format!(
+                "excuse: cannot use the state of the hook at ../temp/excuse-{}/claude-code/abc/{file}\n  caused by: ",
+                setup.uid
+            );
+            assert!(part.starts_with(&prefix), "{message}");
+        }
         assert_eq!(value.as_object().expect("an object").len(), 3, "{value}");
+    }
+
+    #[test]
+    fn the_reason_counts_down_the_times_the_agent_is_sent_back() {
+        let setup = Setup::repo(&excuse_file(COVERAGE, ""));
+        let way_out =
+            "If you cannot fix the problems, explain why and end your turn without changing files.";
+        let lines = [
+            "You were sent back 1 of 5 times in this turn, at most 4 more times.",
+            "You were sent back 2 of 5 times in this turn, at most 3 more times.",
+            "You were sent back 3 of 5 times in this turn, at most 2 more times.",
+            "You were sent back 4 of 5 times in this turn, at most 1 more time.",
+            "You were sent back 5 of 5 times in this turn, this is the last time.",
+        ];
+        for (n, line) in lines.iter().enumerate() {
+            let output = if n == 0 {
+                setup.stop()
+            } else {
+                setup.change_tree();
+                setup.continued_stop()
+            };
+            assert_eq!(
+                answer(&output),
+                json!({
+                    "decision": "block",
+                    "reason": problems_reason(&setup.cwd(), &format!("{line} {way_out}")),
+                }),
+                "time {}",
+                n + 1
+            );
+        }
+    }
+
+    #[test]
+    fn at_the_cap_the_user_is_told_now_and_the_agent_next_turn() {
+        let setup = Setup::repo(&excuse_file(COVERAGE, ""));
+        setup.stop();
+        for _ in 2..=5 {
+            setup.change_tree();
+            setup.continued_stop();
+        }
+        setup.change_tree();
+        let output = setup.continued_stop();
+        assert_eq!(answer(&output), json!({"systemMessage": CAP_MESSAGE}));
+        assert_eq!(output.stderr, "");
+        assert_eq!(
+            setup.next_turn_context(),
+            format!("{LEFT_INTRO}\n\n{}", check_text(&setup.cwd()))
+        );
+    }
+
+    #[test]
+    fn at_the_cap_failures_follow_the_message_after_a_blank_line() {
+        let setup = Setup::repo(&excuse_file(COVERAGE, ""));
+        fs::create_dir_all(setup.session()).expect("creating the session directory");
+        fs::write(format!("{}/stop-blocks", setup.session()), "5").expect("writing the count");
+        let _locked = read_only_session(&setup);
+        let value = answer(&setup.continued_stop());
+        let message = value["systemMessage"].as_str().expect("a system message");
+        let parts: Vec<&str> = message.split("\n\n").collect();
+        assert_eq!(parts.len(), 3, "{message}");
+        assert_eq!(parts[0], CAP_MESSAGE);
+        assert!(
+            parts[1].starts_with("excuse: cannot use the state of the hook at ")
+                && parts[1].contains("/claude-code/abc/stop-state\n  caused by: "),
+            "{message}"
+        );
+        assert!(
+            parts[2].starts_with("excuse: cannot use the state of the hook at ")
+                && parts[2].contains("/claude-code/abc/mailbox\n  caused by: "),
+            "{message}"
+        );
+        assert_eq!(value.as_object().expect("an object").len(), 1, "{value}");
     }
 
     #[test]

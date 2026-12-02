@@ -681,9 +681,47 @@ mod stop_command {
             stop(options, &mut input.as_bytes(), &mut |_| {})
         }
 
+        fn stop_with(&self, input: &str) -> Result<StopResponse, Error> {
+            stop(&self.options(), &mut input.as_bytes(), &mut |_| {})
+        }
+
         fn stop(&self) -> StopResponse {
             self.stop_as(&self.options(), "abc")
                 .expect("the hook answers")
+        }
+
+        // A turn end after a Stop hook sent the agent back to work.
+        fn continued_stop(&self) -> StopResponse {
+            self.stop_with(r#"{"session_id":"abc","stop_hook_active":true}"#)
+                .expect("the hook answers")
+        }
+
+        // A change of the tree, so that the check runs again.
+        fn change_tree(&self) {
+            let n = fs::read_dir(self.cwd())
+                .expect("listing the project")
+                .count();
+            self.tmp.file(&format!("proj/work{n}.txt"), "work\n");
+        }
+
+        fn blocks_file(&self) -> String {
+            format!("{}/stop-blocks", self.session("abc"))
+        }
+
+        fn set_blocks(&self, content: &str) {
+            fs::create_dir_all(self.session("abc")).expect("creating the session directory");
+            fs::set_permissions(self.root(), fs::Permissions::from_mode(0o700))
+                .expect("setting the mode");
+            fs::write(self.blocks_file(), content).expect("writing the count of blocks");
+        }
+
+        // Sends the agent back the 5 times a turn allows.
+        fn reach_the_cap(&self) {
+            assert_eq!(sent_back(&self.stop().outcome), 1);
+            for n in 2..=5 {
+                self.change_tree();
+                assert_eq!(sent_back(&self.continued_stop().outcome), n);
+            }
         }
 
         fn runs(&self) -> usize {
@@ -707,16 +745,36 @@ mod stop_command {
 
     fn uncovered_ranges(outcome: &StopOutcome) -> Vec<String> {
         match outcome {
-            StopOutcome::ProblemsFound(response) => response
-                .coverage_problems
-                .iter()
-                .map(|problem| match problem {
-                    crate::check::CoverageProblemReport::Uncovered { range, .. } => range.clone(),
-                    other => panic!("unexpected problem {other:?}"),
-                })
-                .collect(),
+            StopOutcome::ProblemsFound { response, .. } | StopOutcome::ProblemsLeft(response) => {
+                problem_ranges(response)
+            }
             other => panic!("expected problems, got {other:?}"),
         }
+    }
+
+    fn sent_back(outcome: &StopOutcome) -> u32 {
+        match outcome {
+            StopOutcome::ProblemsFound { sent_back, .. } => *sent_back,
+            other => panic!("expected the agent sent back, got {other:?}"),
+        }
+    }
+
+    fn left_problems(outcome: &StopOutcome) -> &CheckResponse {
+        match outcome {
+            StopOutcome::ProblemsLeft(response) => response,
+            other => panic!("expected the agent let go with problems, got {other:?}"),
+        }
+    }
+
+    fn problem_ranges(response: &CheckResponse) -> Vec<String> {
+        response
+            .coverage_problems
+            .iter()
+            .map(|problem| match problem {
+                crate::check::CoverageProblemReport::Uncovered { range, .. } => range.clone(),
+                other => panic!("unexpected problem {other:?}"),
+            })
+            .collect()
     }
 
     fn cannot_run_code(outcome: &StopOutcome) -> &'static str {
@@ -957,6 +1015,237 @@ mod stop_command {
         }
     }
 
+    mod blocks_of_a_turn {
+        use super::*;
+        use crate::check_text::render_check;
+
+        const LEFT_INTRO: &str = "excuse check still found problems in the coverage of the code after sending you back 5 times in your previous turn. Fix them if they belong to the current work, otherwise tell the user.";
+
+        fn left_message(response: &CheckResponse) -> String {
+            format!(
+                "{LEFT_INTRO}\n\n{}",
+                render_check(response).trim_end_matches('\n')
+            )
+        }
+
+        #[test]
+        fn the_first_block_of_a_turn_is_the_first_time_sent_back() {
+            let project = Project::in_repo(COVERAGE, "");
+            let response = project.stop();
+            assert_eq!(sent_back(&response.outcome), 1);
+            assert_eq!(uncovered_ranges(&response.outcome), ["lib/a.ex:2-3"]);
+        }
+
+        #[test]
+        fn each_block_of_a_continued_turn_counts_one_more() {
+            let project = Project::in_repo(COVERAGE, "");
+            project.reach_the_cap();
+            assert_eq!(project.runs(), 5);
+            assert_eq!(project.messages(), Vec::<String>::new());
+        }
+
+        #[test]
+        fn after_five_blocks_the_agent_is_let_go_and_told_at_its_next_turn() {
+            let project = Project::in_repo(COVERAGE, "");
+            project.reach_the_cap();
+            project.change_tree();
+            let response = project.continued_stop();
+            let left = left_problems(&response.outcome);
+            assert_eq!(problem_ranges(left), ["lib/a.ex:2-3"]);
+            assert!(response.failures.is_empty(), "{:?}", response.failures);
+            assert_eq!(project.messages(), [left_message(left)]);
+            assert_eq!(project.runs(), 6);
+        }
+
+        #[test]
+        fn the_message_holds_the_problems_with_the_limits_of_the_frontmatter() {
+            let tmp = TestDir::new();
+            let excuses = excuse_file(COVERAGE, "").replacen(
+                "+++\n",
+                "+++\nmax_coverage_problems_shown = 0\n",
+                1,
+            );
+            committed_repo(
+                &tmp,
+                "proj",
+                &[
+                    ("lib/a.ex", SOURCE),
+                    ("lcov.src", REPORT),
+                    (".gitignore", "cover/\n"),
+                    ("test-excuses.txt", &excuses),
+                ],
+            );
+            let project = Project::around(tmp);
+            project.set_blocks("5");
+            let response = project.continued_stop();
+            let messages = project.messages();
+            assert_eq!(messages, [left_message(left_problems(&response.outcome))]);
+            assert!(!messages[0].contains("lib/a.ex:2-3"), "{messages:?}");
+        }
+
+        #[test]
+        fn at_the_cap_the_count_stays_and_a_changed_tree_tells_again() {
+            let project = Project::in_repo(COVERAGE, "");
+            project.reach_the_cap();
+            for _ in 0..2 {
+                project.change_tree();
+                let response = project.continued_stop();
+                assert_eq!(
+                    project.messages(),
+                    [left_message(left_problems(&response.outcome))]
+                );
+            }
+            assert!(matches!(
+                project.continued_stop().outcome,
+                StopOutcome::Skipped
+            ));
+            assert_eq!(project.messages(), Vec::<String>::new());
+        }
+
+        #[test]
+        fn a_count_above_the_cap_lets_the_agent_go_and_stays() {
+            let project = Project::in_repo(COVERAGE, "");
+            project.set_blocks("7");
+            let response = project.continued_stop();
+            left_problems(&response.outcome);
+            assert_eq!(
+                fs::read_to_string(project.blocks_file()).expect("the count"),
+                "7"
+            );
+        }
+
+        #[test]
+        fn a_continued_turn_goes_on_from_the_recorded_count() {
+            let project = Project::in_repo(COVERAGE, "");
+            project.set_blocks("3");
+            assert_eq!(sent_back(&project.continued_stop().outcome), 4);
+        }
+
+        #[test]
+        fn a_prompt_of_the_user_starts_a_new_count() {
+            let project = Project::in_repo(COVERAGE, "");
+            project.reach_the_cap();
+            project.change_tree();
+            assert_eq!(sent_back(&project.stop().outcome), 1);
+            project.change_tree();
+            assert_eq!(sent_back(&project.continued_stop().outcome), 2);
+        }
+
+        #[test]
+        fn the_count_is_reset_even_when_the_check_is_skipped() {
+            let project = Project::in_repo(COVERAGE, "");
+            project.reach_the_cap();
+            assert!(matches!(project.stop().outcome, StopOutcome::Skipped));
+            project.change_tree();
+            assert_eq!(sent_back(&project.continued_stop().outcome), 1);
+        }
+
+        #[test]
+        fn only_a_true_stop_hook_active_continues_the_turn() {
+            let project = Project::in_repo(COVERAGE, "");
+            for active in ["false", "null", "1", r#""true""#, "[true]"] {
+                project.set_blocks("3");
+                project.change_tree();
+                let input = format!(r#"{{"session_id":"abc","stop_hook_active":{active}}}"#);
+                let response = project.stop_with(&input).expect("the hook answers");
+                assert_eq!(
+                    sent_back(&response.outcome),
+                    1,
+                    "stop_hook_active: {active}"
+                );
+            }
+            project.set_blocks("3");
+            project.change_tree();
+            let response = project
+                .stop_with(r#"{"session_id":"abc"}"#)
+                .expect("the hook answers");
+            assert_eq!(sent_back(&response.outcome), 1, "no stop_hook_active");
+        }
+
+        #[test]
+        fn a_count_that_is_not_a_decimal_number_reads_as_0() {
+            let project = Project::in_repo(COVERAGE, "");
+            for content in [
+                "",
+                "x",
+                "-1",
+                "+3",
+                "3.5",
+                "0x3",
+                "3\n",
+                " 3",
+                "99999999999999999999",
+            ] {
+                project.set_blocks(content);
+                project.change_tree();
+                assert_eq!(
+                    sent_back(&project.continued_stop().outcome),
+                    1,
+                    "count {content:?}"
+                );
+            }
+        }
+
+        #[test]
+        fn a_count_that_cannot_be_read_reads_as_0() {
+            let project = Project::in_repo(COVERAGE, "");
+            project.set_blocks("3");
+            fs::remove_file(project.blocks_file()).expect("removing the count");
+            fs::create_dir(project.blocks_file()).expect("a directory in place of the count");
+            for (input, label) in [
+                (
+                    r#"{"session_id":"abc","stop_hook_active":true}"#,
+                    "continued",
+                ),
+                (
+                    r#"{"session_id":"abc","stop_hook_active":false}"#,
+                    "new turn",
+                ),
+            ] {
+                project.change_tree();
+                let response = project.stop_with(input).expect("the hook answers");
+                assert_eq!(sent_back(&response.outcome), 1, "{label}");
+                let paths: Vec<String> = response.failures.iter().map(unusable_path).collect();
+                assert_eq!(paths, [project.blocks_file()], "{label}");
+            }
+        }
+
+        #[test]
+        fn a_check_without_problems_leaves_the_count() {
+            let project = Project::in_repo(COVERAGE, &format!("lib/a.ex:2-3 {A_B} a reason\n"));
+            project.set_blocks("3");
+            assert!(matches!(project.continued_stop().outcome, StopOutcome::Ok));
+            assert_eq!(
+                fs::read_to_string(project.blocks_file()).expect("the count"),
+                "3"
+            );
+        }
+
+        #[test]
+        fn a_check_that_could_not_run_leaves_the_count() {
+            let project = Project::in_repo("exit 1", "");
+            project.set_blocks("3");
+            assert_eq!(
+                cannot_run_code(&project.continued_stop().outcome),
+                "coverage_command_failed"
+            );
+            assert_eq!(
+                fs::read_to_string(project.blocks_file()).expect("the count"),
+                "3"
+            );
+        }
+
+        #[test]
+        fn each_session_has_its_own_count() {
+            let project = Project::in_repo(COVERAGE, "");
+            project.reach_the_cap();
+            let other = project
+                .stop_with(r#"{"session_id":"other","stop_hook_active":true}"#)
+                .expect("the hook answers");
+            assert_eq!(sent_back(&other.outcome), 1);
+        }
+    }
+
     mod outside_a_repository {
         use super::*;
 
@@ -1038,6 +1327,28 @@ mod stop_command {
         }
 
         #[test]
+        fn a_count_that_cannot_be_reset() {
+            let project = Project::in_repo(COVERAGE, "");
+            project.set_blocks("3");
+            let _locked = project.read_only_session();
+            match project.stop_as(&project.options(), "abc") {
+                Err(error) => assert_eq!(unusable_path(&error), project.blocks_file()),
+                other => panic!("expected hook_state_unusable, got {other:?}"),
+            }
+            assert_eq!(project.runs(), 0);
+        }
+
+        #[test]
+        fn a_count_of_0_needs_no_reset() {
+            let project = Project::in_repo(COVERAGE, "");
+            project.set_blocks("0");
+            let _locked = project.read_only_session();
+            let response = project.stop();
+            assert_eq!(sent_back(&response.outcome), 1);
+            assert_eq!(project.runs(), 1);
+        }
+
+        #[test]
         fn a_recorded_state_that_cannot_be_read() {
             let project = Project::in_repo(COVERAGE, "");
             project.stop();
@@ -1095,8 +1406,35 @@ mod stop_command {
             let _locked = project.read_only_session();
             let response = project.stop();
             assert_eq!(uncovered_ranges(&response.outcome), ["lib/a.ex:2-3"]);
+            assert_eq!(sent_back(&response.outcome), 1);
             let paths: Vec<String> = response.failures.iter().map(unusable_path).collect();
-            assert_eq!(paths, [format!("{}/stop-state", project.session("abc"))]);
+            assert_eq!(
+                paths,
+                [
+                    format!("{}/stop-state", project.session("abc")),
+                    project.blocks_file(),
+                ]
+            );
+        }
+
+        #[test]
+        fn at_the_cap_a_message_that_cannot_be_posted_keeps_the_problems() {
+            let project = Project::in_repo(COVERAGE, "");
+            project.set_blocks("5");
+            let _locked = project.read_only_session();
+            let response = project.continued_stop();
+            assert_eq!(
+                problem_ranges(left_problems(&response.outcome)),
+                ["lib/a.ex:2-3"]
+            );
+            let paths: Vec<String> = response.failures.iter().map(unusable_path).collect();
+            assert_eq!(
+                paths,
+                [
+                    format!("{}/stop-state", project.session("abc")),
+                    format!("{}/mailbox", project.session("abc")),
+                ]
+            );
         }
 
         #[test]

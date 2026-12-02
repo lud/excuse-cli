@@ -5,6 +5,7 @@ use thiserror::Error;
 
 use crate::atomic_write::write_if_changed;
 use crate::check::{CheckOptions, CheckResponse, check};
+use crate::check_text::render_check;
 use crate::error::Error;
 use crate::error_text::render_error;
 use crate::exit_codes::Status;
@@ -14,7 +15,9 @@ use crate::tree_state::read_tree_state;
 use crate::warning::Warning;
 
 const CANNOT_RUN_INTRO: &str = "excuse check --run-coverage could not run, so the coverage of the code is not checked. Fix it if it belongs to the current work, otherwise tell the user.";
+const PROBLEMS_LEFT_INTRO: &str = "excuse check still found problems in the coverage of the code after sending you back 5 times in your previous turn. Fix them if they belong to the current work, otherwise tell the user.";
 const OUTPUT_LINES_KEPT: usize = 50;
+pub const MAX_BLOCKS: u32 = 5;
 
 #[derive(Error, Debug)]
 pub enum HookInputError {
@@ -28,11 +31,20 @@ pub enum HookInputError {
     InvalidSessionId,
 }
 
-pub fn read_session_id(input: &mut dyn Read) -> Result<String, Error> {
-    parse_session_id(input).map_err(|source| Error::HookInputInvalid { source })
+struct HookInput {
+    session_id: String,
+    stop_hook_active: bool,
 }
 
-fn parse_session_id(input: &mut dyn Read) -> Result<String, HookInputError> {
+pub fn read_session_id(input: &mut dyn Read) -> Result<String, Error> {
+    read_input(input).map(|input| input.session_id)
+}
+
+fn read_input(input: &mut dyn Read) -> Result<HookInput, Error> {
+    parse_input(input).map_err(|source| Error::HookInputInvalid { source })
+}
+
+fn parse_input(input: &mut dyn Read) -> Result<HookInput, HookInputError> {
     let mut bytes = Vec::new();
     input
         .read_to_end(&mut bytes)
@@ -47,7 +59,11 @@ fn parse_session_id(input: &mut dyn Read) -> Result<String, HookInputError> {
     if !(1..=128).contains(&id.len()) || !id.bytes().all(allowed) {
         return Err(HookInputError::InvalidSessionId);
     }
-    Ok(id.to_string())
+    let stop_hook_active = document.get("stop_hook_active") == Some(&serde_json::Value::Bool(true));
+    Ok(HookInput {
+        session_id: id.to_string(),
+        stop_hook_active,
+    })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -91,7 +107,11 @@ pub struct StopOptions {
 pub enum StopOutcome {
     Skipped,
     Ok,
-    ProblemsFound(CheckResponse),
+    ProblemsFound {
+        response: CheckResponse,
+        sent_back: u32,
+    },
+    ProblemsLeft(CheckResponse),
     CannotRun(Error),
 }
 
@@ -110,11 +130,17 @@ pub fn stop(
         outcome: StopOutcome::Skipped,
         failures: Vec::new(),
     };
-    let session_id = read_session_id(input)?;
+    let hook_input = read_input(input)?;
     let Some(state) = read_tree_state(&options.cwd, &options.git)? else {
         return Ok(skipped);
     };
-    let dir = session_dir(&options.temp_dir, options.uid, &session_id)?;
+    let dir = session_dir(&options.temp_dir, options.uid, &hook_input.session_id)?;
+    let blocks_path = format!("{dir}/stop-blocks");
+    let mut blocks = read_blocks(&blocks_path);
+    if !hook_input.stop_hook_active && blocks > 0 {
+        write_blocks(&blocks_path, 0)?;
+        blocks = 0;
+    }
     let record = format!("{dir}/stop-state");
     if recorded_state(&record)?.is_some_and(|recorded| recorded == state.as_bytes()) {
         return Ok(skipped);
@@ -135,7 +161,26 @@ pub fn stop(
     let outcome = match result {
         Ok(response) => match response.status {
             Status::Ok => StopOutcome::Ok,
-            Status::ProblemsFound => StopOutcome::ProblemsFound(response),
+            Status::ProblemsFound if blocks < MAX_BLOCKS => {
+                let sent_back = blocks + 1;
+                if let Err(failure) = write_blocks(&blocks_path, sent_back) {
+                    failures.push(failure);
+                }
+                StopOutcome::ProblemsFound {
+                    response,
+                    sent_back,
+                }
+            }
+            Status::ProblemsFound => {
+                let message = format!(
+                    "{PROBLEMS_LEFT_INTRO}\n\n{}",
+                    render_check(&response).trim_end_matches('\n')
+                );
+                if let Err(failure) = mailbox::post(&format!("{dir}/mailbox"), &message) {
+                    failures.push(failure);
+                }
+                StopOutcome::ProblemsLeft(response)
+            }
         },
         Err(error) => {
             let message = cannot_run_message(&error, &options.cwd, &output);
@@ -146,6 +191,26 @@ pub fn stop(
         }
     };
     Ok(StopResponse { outcome, failures })
+}
+
+fn read_blocks(path: &str) -> u32 {
+    let Ok(content) = fs::read(path) else {
+        return 0;
+    };
+    if content.is_empty() || !content.iter().all(u8::is_ascii_digit) {
+        return 0;
+    }
+    String::from_utf8_lossy(&content).parse().unwrap_or(0)
+}
+
+fn write_blocks(path: &str, blocks: u32) -> Result<(), Error> {
+    write_if_changed(path, blocks.to_string().as_bytes()).map_err(|error| {
+        Error::HookStateUnusable {
+            path: error.path,
+            source: error.source,
+        }
+    })?;
+    Ok(())
 }
 
 fn recorded_state(path: &str) -> Result<Option<Vec<u8>>, Error> {

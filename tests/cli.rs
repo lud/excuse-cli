@@ -471,6 +471,10 @@ mod claude_code_hook {
         assert_eq!(answer["decision"], "block");
         let reason = answer["reason"].as_str().expect("a reason");
         assert!(reason.contains("lib/a.ex:2-3"), "{reason}");
+        assert!(
+            reason.contains("\nYou were sent back 1 of 5 times in this turn,"),
+            "{reason}"
+        );
     }
 
     #[test]
