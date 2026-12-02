@@ -741,10 +741,7 @@ mod help_and_version {
             .iter()
             .map(|value| value.get_name().to_string())
             .collect();
-        assert!(
-            values.contains(&"user-prompt-submit".to_string()),
-            "{values:?}"
-        );
+        assert_eq!(values, ["stop", "user-prompt-submit"]);
     }
 
     #[test]
@@ -3798,5 +3795,316 @@ mod hook_user_prompt_submit {
             &mut stderr,
         );
         assert_eq!(code, OK, "{}", String::from_utf8_lossy(&stderr));
+    }
+}
+
+mod hook_stop {
+    use super::*;
+    use crate::mailbox;
+    use crate::test_support::committed_repo;
+    use std::fs;
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+
+    const STOP: [&str; 3] = ["hook", "claude-code", "stop"];
+    const PROBLEMS_INTRO: &str = "excuse check found problems in the coverage of the code. Test or remove the uncovered code and fix the entries; excuse only what no test can reach.";
+    const COVERAGE: &str =
+        "echo running tests; echo warming up >&2; mkdir -p cover && cp lcov.src cover/lcov.info";
+
+    fn excuse_file(command: &str, entries: &str) -> String {
+        format!(
+            "+++\nversion = 1\nformat = \"lcov\"\nreport = \"cover/lcov.info\"\ncoverage_command = \"{command}\"\n+++\n{entries}"
+        )
+    }
+
+    struct Setup {
+        tmp: TestDir,
+        uid: u32,
+    }
+
+    impl Setup {
+        fn repo(excuses: &str) -> Setup {
+            let tmp = TestDir::new();
+            committed_repo(
+                &tmp,
+                "proj",
+                &[
+                    ("lib/a.ex", SOURCE),
+                    ("lcov.src", REPORT),
+                    (".gitignore", "cover/\n"),
+                    ("test-excuses.txt", excuses),
+                ],
+            );
+            Setup::around(tmp)
+        }
+
+        fn around(tmp: TestDir) -> Setup {
+            tmp.dir("temp");
+            let uid = fs::metadata(tmp.path(""))
+                .expect("reading the test directory")
+                .uid();
+            Setup { tmp, uid }
+        }
+
+        fn cwd(&self) -> String {
+            self.tmp.path("proj")
+        }
+
+        fn session(&self) -> String {
+            self.tmp
+                .path(&format!("temp/excuse-{}/claude-code/abc", self.uid))
+        }
+
+        fn run(&self, args: &[&str]) -> Output {
+            let mut stdout = Vec::new();
+            let mut stderr = Vec::new();
+            let mut argv = vec!["excuse"];
+            argv.extend_from_slice(args);
+            let code = run_with(
+                argv,
+                &self.cwd(),
+                &self.tmp.path("temp"),
+                &mut &br#"{"session_id":"abc","stop_hook_active":false}"#[..],
+                &mut stdout,
+                &mut stderr,
+            );
+            Output {
+                code,
+                stdout: String::from_utf8(stdout).expect("UTF-8 on stdout"),
+                stderr: String::from_utf8(stderr).expect("UTF-8 on stderr"),
+            }
+        }
+
+        fn stop(&self) -> Output {
+            self.run(&STOP)
+        }
+    }
+
+    fn answer(output: &Output) -> Value {
+        assert_eq!(output.code, OK, "{}", output.stderr);
+        json_line(&output.stdout)
+    }
+
+    fn assert_no_answer(output: &Output) {
+        assert_eq!(output.code, OK, "{}", output.stderr);
+        assert_eq!(output.stdout, "");
+    }
+
+    fn problems_reason(cwd: &str) -> String {
+        format!(
+            "{PROBLEMS_INTRO}\n\n{}",
+            render_check(&core_response(cwd)).trim_end_matches('\n')
+        )
+    }
+
+    #[test]
+    fn problems_send_the_agent_back_to_work() {
+        let setup = Setup::repo(&excuse_file(COVERAGE, ""));
+        let output = setup.stop();
+        assert_eq!(
+            answer(&output),
+            json!({"decision": "block", "reason": problems_reason(&setup.cwd())})
+        );
+        assert_eq!(output.stderr, "", "the output of the command is kept out");
+    }
+
+    #[test]
+    fn the_reason_holds_the_limits_of_the_frontmatter() {
+        let excuses = excuse_file(COVERAGE, "").replacen(
+            "+++\n",
+            "+++\nmax_coverage_problems_shown = 0\n",
+            1,
+        );
+        let setup = Setup::repo(&excuses);
+        let reason = answer(&setup.stop())["reason"]
+            .as_str()
+            .expect("a reason")
+            .to_string();
+        assert_eq!(reason, problems_reason(&setup.cwd()));
+        assert!(!reason.contains("lib/a.ex:2-3"), "{reason}");
+    }
+
+    #[test]
+    fn a_check_without_problems_gives_no_answer() {
+        let setup = Setup::repo(&excuse_file(
+            COVERAGE,
+            &format!("lib/a.ex:2-3 {A_B} a reason\n"),
+        ));
+        let output = setup.stop();
+        assert_no_answer(&output);
+        assert_eq!(output.stderr, "");
+    }
+
+    #[test]
+    fn an_unchanged_tree_gives_no_answer() {
+        let setup = Setup::repo(&excuse_file(COVERAGE, ""));
+        setup.stop();
+        let output = setup.stop();
+        assert_no_answer(&output);
+        assert_eq!(output.stderr, "");
+    }
+
+    #[test]
+    fn a_check_that_could_not_run_tells_the_user_now_and_the_agent_next_turn() {
+        let setup = Setup::repo(&excuse_file("echo boom; exit 3", ""));
+        let output = setup.stop();
+        assert_eq!(
+            answer(&output),
+            json!({"systemMessage": "excuse: the coverage command failed with exit code 3"})
+        );
+        assert_eq!(output.stderr, "");
+
+        let next_turn = setup.run(&["hook", "claude-code", "user-prompt-submit"]);
+        let context = answer(&next_turn)["hookSpecificOutput"]["additionalContext"]
+            .as_str()
+            .expect("the posted message")
+            .to_string();
+        assert!(
+            context.starts_with("excuse check --run-coverage could not run"),
+            "{context}"
+        );
+        assert!(context.ends_with("\nboom"), "{context}");
+    }
+
+    #[test]
+    fn outside_a_repository_nothing_is_said() {
+        let tmp = TestDir::new();
+        tmp.file("proj/lib/a.ex", SOURCE);
+        tmp.file("proj/lcov.src", REPORT);
+        tmp.file("proj/test-excuses.txt", excuse_file(COVERAGE, ""));
+        let setup = Setup::around(tmp);
+        let output = setup.stop();
+        assert_no_answer(&output);
+        assert_eq!(output.stderr, "");
+    }
+
+    #[test]
+    fn a_git_failure_is_a_system_message() {
+        let tmp = TestDir::new();
+        tmp.file("proj/lib/a.ex", SOURCE);
+        tmp.file("proj/test-excuses.txt", excuse_file(COVERAGE, ""));
+        tmp.dir("proj/.git");
+        let setup = Setup::around(tmp);
+        let output = setup.stop();
+        let message = answer(&output)["systemMessage"]
+            .as_str()
+            .expect("a system message")
+            .to_string();
+        assert!(
+            message.starts_with("excuse: git cannot read the working tree\n  caused by: git "),
+            "{message}"
+        );
+        assert_eq!(output.stderr, "");
+    }
+
+    #[test]
+    fn invalid_input_is_a_system_message() {
+        let setup = Setup::repo(&excuse_file(COVERAGE, ""));
+        let mut stdout = Vec::new();
+        let mut stderr = Vec::new();
+        let code = run_with(
+            ["excuse", "hook", "claude-code", "stop"],
+            &setup.cwd(),
+            &setup.tmp.path("temp"),
+            &mut &b"{}"[..],
+            &mut stdout,
+            &mut stderr,
+        );
+        assert_eq!(code, OK);
+        assert_eq!(
+            json_line(&String::from_utf8(stdout).expect("UTF-8")),
+            json!({"systemMessage": "excuse: invalid input from Claude Code\n  caused by: no session_id string"})
+        );
+    }
+
+    fn read_only_session(setup: &Setup) -> crate::test_support::Locked {
+        fs::create_dir_all(setup.session()).expect("creating the session directory");
+        fs::set_permissions(
+            setup.tmp.path(&format!("temp/excuse-{}", setup.uid)),
+            fs::Permissions::from_mode(0o700),
+        )
+        .expect("setting the mode");
+        crate::test_support::Locked::read_only(&setup.session())
+    }
+
+    #[test]
+    fn a_failure_after_the_check_is_added_to_the_problems() {
+        let setup = Setup::repo(&excuse_file(COVERAGE, ""));
+        let _locked = read_only_session(&setup);
+        let value = answer(&setup.stop());
+        assert_eq!(value["decision"], "block");
+        assert_eq!(value["reason"], problems_reason(&setup.cwd()));
+        let message = value["systemMessage"].as_str().expect("a system message");
+        let prefix = format!(
+            "excuse: cannot use the state of the hook at ../temp/excuse-{}/claude-code/abc/stop-state\n  caused by: ",
+            setup.uid
+        );
+        assert!(message.starts_with(&prefix), "{message}");
+        assert_eq!(value.as_object().expect("an object").len(), 3, "{value}");
+    }
+
+    #[test]
+    fn failures_after_the_check_follow_its_error_after_a_blank_line() {
+        let setup = Setup::repo(&excuse_file("exit 3", ""));
+        let _locked = read_only_session(&setup);
+        let value = answer(&setup.stop());
+        let message = value["systemMessage"].as_str().expect("a system message");
+        let parts: Vec<&str> = message.split("\n\n").collect();
+        assert_eq!(parts.len(), 3, "{message}");
+        assert_eq!(
+            parts[0],
+            "excuse: the coverage command failed with exit code 3"
+        );
+        assert!(
+            parts[1].starts_with("excuse: cannot use the state of the hook at ")
+                && parts[1].contains("/claude-code/abc/stop-state\n  caused by: "),
+            "{message}"
+        );
+        assert!(
+            parts[2].starts_with("excuse: cannot use the state of the hook at ")
+                && parts[2].contains("/claude-code/abc/mailbox\n  caused by: "),
+            "{message}"
+        );
+        assert_eq!(value.as_object().expect("an object").len(), 1, "{value}");
+    }
+
+    #[test]
+    fn warnings_go_to_stderr() {
+        let excuses = excuse_file(COVERAGE, "").replacen("+++\n", "+++\nfoo = 1\n", 1);
+        let setup = Setup::repo(&excuses);
+        let output = setup.stop();
+        assert_eq!(answer(&output)["decision"], "block");
+        assert_eq!(
+            output.stderr,
+            "warning: unknown key `foo` in the frontmatter of the excuse file\n"
+        );
+    }
+
+    #[test]
+    fn the_excuse_file_option_is_given_to_the_check_and_the_format_is_ignored() {
+        let tmp = TestDir::new();
+        let excuses = excuse_file(COVERAGE, &format!("lib/a.ex:2-3 {A_B} a reason\n"));
+        committed_repo(
+            &tmp,
+            "proj",
+            &[
+                ("lib/a.ex", SOURCE),
+                ("lcov.src", REPORT),
+                (".gitignore", "cover/\n"),
+                ("other-excuses.txt", &excuses),
+            ],
+        );
+        let setup = Setup::around(tmp);
+        let mut args = STOP.to_vec();
+        args.extend_from_slice(&["--exfile", "other-excuses.txt", "--format", "json"]);
+        assert_no_answer(&setup.run(&args));
+    }
+
+    #[test]
+    fn mailbox_messages_are_left_for_the_next_turn() {
+        let setup = Setup::repo(&excuse_file("exit 3", ""));
+        setup.stop();
+        let messages =
+            mailbox::take(&format!("{}/mailbox", setup.session())).expect("taking the messages");
+        assert_eq!(messages.len(), 1);
     }
 }

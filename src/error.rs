@@ -8,6 +8,7 @@ use crate::excuse_document::DocumentError;
 use crate::paths::DiscoveryError;
 use crate::rehash::RehashProblem;
 use crate::rm::RangeNotFound;
+use crate::tree_state::GitError;
 
 #[derive(Error, Debug)]
 pub enum Error {
@@ -77,6 +78,11 @@ pub enum Error {
         #[source]
         source: HookInputError,
     },
+    #[error("git cannot read the working tree")]
+    GitUnavailable {
+        #[source]
+        source: GitError,
+    },
     #[error("cannot use the state of the hook at {path}")]
     HookStateUnusable {
         path: String,
@@ -115,6 +121,7 @@ impl Error {
             Error::CoverageReportNotUpdated { .. } => "coverage_report_not_updated",
             Error::HookStateUnusable { .. } => "hook_state_unusable",
             Error::HookInputInvalid { .. } => "hook_input_invalid",
+            Error::GitUnavailable { .. } => "git_unavailable",
         }
     }
 }
@@ -173,6 +180,16 @@ fn path_and_cause<S: serde::Serializer>(
     use serde::ser::SerializeStruct;
     let mut state = serializer.serialize_struct("Details", 2)?;
     state.serialize_field("path", path)?;
+    state.serialize_field("cause", &cause.to_string())?;
+    state.end()
+}
+
+fn cause_only<S: serde::Serializer>(
+    serializer: S,
+    cause: &dyn std::fmt::Display,
+) -> Result<S::Ok, S::Error> {
+    use serde::ser::SerializeStruct;
+    let mut state = serializer.serialize_struct("Details", 1)?;
     state.serialize_field("cause", &cause.to_string())?;
     state.end()
 }
@@ -276,11 +293,8 @@ impl serde::Serialize for Details<'_> {
             }
             Error::CoverageReportNotUpdated { path } => path_only(serializer, path),
             Error::HookStateUnusable { path, source } => path_and_cause(serializer, path, source),
-            Error::HookInputInvalid { source } => {
-                let mut state = serializer.serialize_struct("Details", 1)?;
-                state.serialize_field("cause", &source.to_string())?;
-                state.end()
-            }
+            Error::GitUnavailable { source } => cause_only(serializer, source),
+            Error::HookInputInvalid { source } => cause_only(serializer, source),
         }
     }
 }

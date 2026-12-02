@@ -407,6 +407,72 @@ mod claude_code_hook {
         assert!(root.join("claude-code/abc").is_dir());
     }
 
+    fn git(dir: &Path, args: &[&str]) {
+        let status = Command::new("git")
+            .args([
+                "-c",
+                "user.name=excuse",
+                "-c",
+                "user.email=excuse@example.com",
+                "-c",
+                "commit.gpgsign=false",
+                "-c",
+                "core.hooksPath=/dev/null",
+            ])
+            .args(args)
+            .current_dir(dir)
+            .env_remove("GIT_DIR")
+            .env_remove("GIT_WORK_TREE")
+            .env_remove("GIT_INDEX_FILE")
+            .status()
+            .expect("running git");
+        assert!(status.success(), "git {args:?}");
+    }
+
+    #[test]
+    fn stop_sends_the_agent_back_to_work_with_the_problems() {
+        let tmp = tempfile::tempdir().expect("creating the temporary directory");
+        let temp = tmp.path().join("temp");
+        fs::create_dir_all(&temp).expect("creating the temporary directory");
+        let cwd = tmp.path().join("proj");
+        fs::create_dir_all(cwd.join("lib")).expect("creating the project");
+        fs::write(cwd.join("lib/a.ex"), SOURCE).expect("writing the source");
+        fs::write(cwd.join("lcov.src"), REPORT).expect("writing the report");
+        fs::write(cwd.join(".gitignore"), "cover/\n").expect("writing the ignore file");
+        fs::write(
+            cwd.join("test-excuses.txt"),
+            "+++\nversion = 1\nformat = \"lcov\"\nreport = \"cover/lcov.info\"\ncoverage_command = \"mkdir -p cover && cp lcov.src cover/lcov.info\"\n+++\n",
+        )
+        .expect("writing the excuse file");
+        git(&cwd, &["init", "--quiet"]);
+        git(&cwd, &["add", "--all"]);
+        git(&cwd, &["commit", "--quiet", "-m", "initial"]);
+
+        let mut child = Command::new(env!("CARGO_BIN_EXE_excuse"))
+            .args(["hook", "claude-code", "stop"])
+            .current_dir(&cwd)
+            .env("TMPDIR", &temp)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("running excuse");
+        child
+            .stdin
+            .take()
+            .expect("the stdin of the hook")
+            .write_all(br#"{"session_id":"abc","stop_hook_active":false}"#)
+            .expect("writing the input");
+        let output = child.wait_with_output().expect("waiting for excuse");
+        assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+        assert_eq!(stderr(&output), "");
+        let answer: serde_json::Value =
+            serde_json::from_str(&stdout(&output)).expect("a JSON answer");
+        assert_eq!(answer["decision"], "block");
+        let reason = answer["reason"].as_str().expect("a reason");
+        assert!(reason.contains("lib/a.ex:2-3"), "{reason}");
+    }
+
     #[test]
     fn invalid_input_exits_with_0_and_a_system_message() {
         let tmp = tempfile::tempdir().expect("creating the temporary directory");

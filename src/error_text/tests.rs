@@ -1227,6 +1227,23 @@ mod hook_errors {
     }
 
     #[test]
+    fn git_unavailable_gives_its_cause() {
+        assert_eq!(
+            render_error(
+                &Error::GitUnavailable {
+                    source: crate::tree_state::GitError::Failed {
+                        subcommand: "rev-parse".to_string(),
+                        exit_code: Some(128),
+                        stderr: "fatal: not a git repository".to_string(),
+                    },
+                },
+                CWD
+            ),
+            "error: git cannot read the working tree\n  caused by: git rev-parse exited with code 128: fatal: not a git repository\n"
+        );
+    }
+
+    #[test]
     fn input_invalid_gives_its_cause() {
         assert_eq!(
             render_error(

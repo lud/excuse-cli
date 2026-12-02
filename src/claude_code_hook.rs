@@ -1,10 +1,20 @@
-use std::io::Read;
+use std::fs;
+use std::io::{self, Read};
 
 use thiserror::Error;
 
+use crate::atomic_write::write_if_changed;
+use crate::check::{CheckOptions, CheckResponse, check};
 use crate::error::Error;
+use crate::error_text::render_error;
+use crate::exit_codes::Status;
 use crate::mailbox;
 use crate::session_dir::session_dir;
+use crate::tree_state::read_tree_state;
+use crate::warning::Warning;
+
+const CANNOT_RUN_INTRO: &str = "excuse check --run-coverage could not run, so the coverage of the code is not checked. Fix it if it belongs to the current work, otherwise tell the user.";
+const OUTPUT_LINES_KEPT: usize = 50;
 
 #[derive(Error, Debug)]
 pub enum HookInputError {
@@ -66,6 +76,134 @@ pub fn user_prompt_submit(
             .join("\n\n")
     });
     Ok(UserPromptSubmitResponse { additional_context })
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StopOptions {
+    pub cwd: String,
+    pub exfile: Option<String>,
+    pub temp_dir: String,
+    pub uid: u32,
+    pub git: String,
+}
+
+#[derive(Debug)]
+pub enum StopOutcome {
+    Skipped,
+    Ok,
+    ProblemsFound(CheckResponse),
+    CannotRun(Error),
+}
+
+#[derive(Debug)]
+pub struct StopResponse {
+    pub outcome: StopOutcome,
+    pub failures: Vec<Error>,
+}
+
+pub fn stop(
+    options: &StopOptions,
+    input: &mut dyn Read,
+    warn: &mut dyn FnMut(Warning),
+) -> Result<StopResponse, Error> {
+    let skipped = StopResponse {
+        outcome: StopOutcome::Skipped,
+        failures: Vec::new(),
+    };
+    let session_id = read_session_id(input)?;
+    let Some(state) = read_tree_state(&options.cwd, &options.git)? else {
+        return Ok(skipped);
+    };
+    let dir = session_dir(&options.temp_dir, options.uid, &session_id)?;
+    let record = format!("{dir}/stop-state");
+    if recorded_state(&record)?.is_some_and(|recorded| recorded == state.as_bytes()) {
+        return Ok(skipped);
+    }
+
+    let check_options = CheckOptions {
+        cwd: options.cwd.clone(),
+        exfile: options.exfile.clone(),
+        run_coverage: true,
+    };
+    let mut output = Vec::new();
+    let result = check(&check_options, warn, &mut output);
+
+    let mut failures = Vec::new();
+    if let Err(failure) = record_state(options, &record) {
+        failures.push(failure);
+    }
+    let outcome = match result {
+        Ok(response) => match response.status {
+            Status::Ok => StopOutcome::Ok,
+            Status::ProblemsFound => StopOutcome::ProblemsFound(response),
+        },
+        Err(error) => {
+            let message = cannot_run_message(&error, &options.cwd, &output);
+            if let Err(failure) = mailbox::post(&format!("{dir}/mailbox"), &message) {
+                failures.push(failure);
+            }
+            StopOutcome::CannotRun(error)
+        }
+    };
+    Ok(StopResponse { outcome, failures })
+}
+
+fn recorded_state(path: &str) -> Result<Option<Vec<u8>>, Error> {
+    match fs::read(path) {
+        Ok(state) => Ok(Some(state)),
+        Err(source) if source.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(source) => Err(Error::HookStateUnusable {
+            path: path.to_string(),
+            source,
+        }),
+    }
+}
+
+// The tree is read again: the files written by the coverage command are part of it.
+fn record_state(options: &StopOptions, path: &str) -> Result<(), Error> {
+    if let Some(state) = read_tree_state(&options.cwd, &options.git)? {
+        write_if_changed(path, state.as_bytes()).map_err(|error| Error::HookStateUnusable {
+            path: error.path,
+            source: error.source,
+        })?;
+    }
+    Ok(())
+}
+
+pub fn cannot_run_message(error: &Error, cwd: &str, output: &[u8]) -> String {
+    let text = render_error(error, cwd);
+    let mut message = format!("{CANNOT_RUN_INTRO}\n\n{}", text.trim_end_matches('\n'));
+    if matches!(error, Error::CoverageCommandFailed { .. })
+        && let Some(end) = last_lines(output, OUTPUT_LINES_KEPT)
+    {
+        message.push_str("\n\nEnd of the output of the coverage command:\n");
+        message.push_str(&end);
+    }
+    message
+}
+
+fn last_lines(output: &[u8], kept: usize) -> Option<String> {
+    let text = String::from_utf8_lossy(output);
+    let mut lines: Vec<&str> = text
+        .split_inclusive('\n')
+        .map(|line| match line.strip_suffix('\n') {
+            Some(line) => line.strip_suffix('\r').unwrap_or(line),
+            None => line,
+        })
+        .collect();
+    while lines.last().is_some_and(|line| line.is_empty()) {
+        lines.pop();
+    }
+    if lines.is_empty() {
+        return None;
+    }
+    let left_out = lines.len().saturating_sub(kept);
+    let end = lines[left_out..].join("\n");
+    Some(if left_out == 0 {
+        end
+    } else {
+        format!("\u{2026} {left_out} earlier lines left out\n{end}")
+    })
 }
 
 #[cfg(test)]

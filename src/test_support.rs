@@ -64,3 +64,49 @@ impl Drop for Locked {
         let _ = fs::set_permissions(&self.0, fs::Permissions::from_mode(0o755));
     }
 }
+
+// Runs git in `dir` for the setup of a test, isolated from the git of the
+// environment, and returns its stdout.
+pub(crate) fn git(dir: &str, args: &[&str]) -> String {
+    let output = std::process::Command::new("git")
+        .args([
+            "-c",
+            "init.defaultBranch=main",
+            "-c",
+            "user.name=excuse",
+            "-c",
+            "user.email=excuse@example.com",
+            "-c",
+            "commit.gpgsign=false",
+            "-c",
+            "core.hooksPath=/dev/null",
+        ])
+        .args(args)
+        .current_dir(dir)
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_INDEX_FILE")
+        .output()
+        .expect("running git");
+    assert!(
+        output.status.success(),
+        "git {args:?} failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8(output.stdout).expect("UTF-8 from git")
+}
+
+// A git repository at `relative` holding the given files, all committed.
+pub(crate) fn committed_repo(tmp: &TestDir, relative: &str, files: &[(&str, &str)]) -> String {
+    let dir = tmp.dir(relative);
+    git(&dir, &["init", "--quiet"]);
+    for (path, content) in files {
+        tmp.file(&format!("{relative}/{path}"), content);
+    }
+    git(&dir, &["add", "--all"]);
+    git(
+        &dir,
+        &["commit", "--quiet", "--allow-empty", "-m", "initial"],
+    );
+    dir
+}

@@ -32,6 +32,7 @@ pub mod relocate_text;
 pub mod rm;
 pub mod rm_text;
 pub mod session_dir;
+pub mod tree_state;
 pub mod warning;
 
 #[cfg(test)]

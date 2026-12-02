@@ -10,7 +10,8 @@ use crate::add_text::render_add;
 use crate::check::{CheckOptions, check};
 use crate::check_text::render_check;
 use crate::claude_code_hook::{
-    UserPromptSubmitOptions, UserPromptSubmitResponse, user_prompt_submit,
+    StopOptions, StopOutcome, StopResponse, UserPromptSubmitOptions, UserPromptSubmitResponse,
+    stop, user_prompt_submit,
 };
 use crate::coverage_format::CoverageFormat;
 use crate::error::Error;
@@ -24,6 +25,8 @@ use crate::relocate::{RelocateOptions, relocate};
 use crate::relocate_text::render_relocate;
 use crate::rm::{RmOptions, rm};
 use crate::rm_text::render_rm;
+
+const PROBLEMS_INTRO: &str = "excuse check found problems in the coverage of the code. Test or remove the uncovered code and fix the entries; excuse only what no test can reach.";
 
 #[derive(Parser)]
 #[command(
@@ -158,6 +161,7 @@ enum HookAgent {
 
 #[derive(Clone, Copy, ValueEnum)]
 enum ClaudeCodeEvent {
+    Stop,
     UserPromptSubmit,
 }
 
@@ -369,12 +373,27 @@ where
         Command::Hook {
             agent: HookAgent::ClaudeCode { event },
         } => {
+            // SAFETY: getuid has no precondition and cannot fail.
+            let uid = unsafe { libc::getuid() };
             let answer = match event {
+                ClaudeCodeEvent::Stop => {
+                    let options = StopOptions {
+                        cwd: cwd.clone(),
+                        exfile: cli.exfile,
+                        temp_dir: temp_dir.to_string(),
+                        uid,
+                        git: "git".to_string(),
+                    };
+                    // `--format` is ignored by hooks, so the warnings are always written.
+                    let mut warn = |warning| {
+                        let _ = writeln!(shared_stderr.borrow_mut(), "warning: {warning}");
+                    };
+                    stop(&options, stdin, &mut warn).map(|response| stop_answer(response, &cwd))
+                }
                 ClaudeCodeEvent::UserPromptSubmit => {
                     let options = UserPromptSubmitOptions {
                         temp_dir: temp_dir.to_string(),
-                        // SAFETY: getuid has no precondition and cannot fail.
-                        uid: unsafe { libc::getuid() },
+                        uid,
                     };
                     user_prompt_submit(&options, stdin).map(user_prompt_submit_answer)
                 }
@@ -402,6 +421,36 @@ fn user_prompt_submit_answer(response: UserPromptSubmitResponse) -> Option<serde
     })
 }
 
+fn stop_answer(response: StopResponse, cwd: &str) -> Option<serde_json::Value> {
+    let mut answer = serde_json::Map::new();
+    let mut messages = Vec::new();
+    match response.outcome {
+        StopOutcome::Skipped | StopOutcome::Ok => {}
+        StopOutcome::ProblemsFound(check) => {
+            let reason = format!("{PROBLEMS_INTRO}\n\n{}", render_check(&check).trim_end());
+            answer.insert("decision".to_string(), "block".into());
+            answer.insert("reason".to_string(), reason.into());
+        }
+        StopOutcome::CannotRun(error) => messages.push(system_message(&error, cwd)),
+    }
+    messages.extend(
+        response
+            .failures
+            .iter()
+            .map(|failure| system_message(failure, cwd)),
+    );
+    if !messages.is_empty() {
+        answer.insert("systemMessage".to_string(), messages.join("\n\n").into());
+    }
+    (!answer.is_empty()).then(|| answer.into())
+}
+
+fn system_message(error: &Error, cwd: &str) -> String {
+    let text = render_error(error, cwd);
+    let text = text.strip_prefix("error: ").unwrap_or(&text).trim_end();
+    format!("excuse: {text}")
+}
+
 // Claude Code gives the meaning of its own to the other exit codes: a failure of
 // the hook is a message to the user.
 fn answer_hook(
@@ -410,9 +459,7 @@ fn answer_hook(
     stdout: &mut dyn Write,
 ) -> i32 {
     let answer = answer.unwrap_or_else(|error| {
-        let text = render_error(&error, cwd);
-        let text = text.strip_prefix("error: ").unwrap_or(&text).trim_end();
-        Some(serde_json::json!({ "systemMessage": format!("excuse: {text}") }))
+        Some(serde_json::json!({ "systemMessage": system_message(&error, cwd) }))
     });
     if let Some(answer) = answer {
         let _ = writeln!(stdout, "{answer}");

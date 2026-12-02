@@ -84,7 +84,8 @@ fn error_path(error: &Error) -> Option<&str> {
         | Error::InvalidArguments { .. }
         | Error::CoverageCommandNotConfigured
         | Error::CoverageCommandFailed { .. }
-        | Error::HookInputInvalid { .. } => None,
+        | Error::HookInputInvalid { .. }
+        | Error::GitUnavailable { .. } => None,
     }
 }
 

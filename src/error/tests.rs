@@ -861,6 +861,59 @@ mod hook_errors {
         }
     }
 
+    fn git_failed(exit_code: Option<i32>, stderr: &str) -> Error {
+        Error::GitUnavailable {
+            source: crate::tree_state::GitError::Failed {
+                subcommand: "status".to_string(),
+                exit_code,
+                stderr: stderr.to_string(),
+            },
+        }
+    }
+
+    #[test]
+    fn git_unavailable_code_and_message() {
+        let error = git_failed(Some(128), "fatal: not a git repository");
+        assert_eq!(error.code(), "git_unavailable");
+        assert_eq!(error.to_string(), "git cannot read the working tree");
+    }
+
+    #[test]
+    fn git_unavailable_causes() {
+        use crate::tree_state::GitError;
+        let dubious = "fatal: detected dubious ownership in repository at '/srv/repo'\nTo add an exception for this directory, call:\n\n\tgit config --global --add safe.directory /srv/repo";
+        for (error, cause) in [
+            (
+                git_failed(Some(128), "fatal: not a git repository"),
+                "git status exited with code 128: fatal: not a git repository".to_string(),
+            ),
+            (
+                git_failed(Some(128), dubious),
+                format!("git status exited with code 128: {dubious}"),
+            ),
+            (
+                git_failed(None, "killed"),
+                "git status was killed by a signal: killed".to_string(),
+            ),
+            (
+                Error::GitUnavailable {
+                    source: GitError::CannotStart(io_error()),
+                },
+                "permission denied".to_string(),
+            ),
+        ] {
+            assert_eq!(error.source().expect("a source").to_string(), cause);
+            assert_eq!(
+                serde_json::to_value(&error).expect("encoding"),
+                json!({
+                    "code": "git_unavailable",
+                    "message": "git cannot read the working tree",
+                    "details": {"cause": cause},
+                })
+            );
+        }
+    }
+
     #[test]
     fn input_invalid_code() {
         assert_eq!(input_invalid().code(), "hook_input_invalid");
