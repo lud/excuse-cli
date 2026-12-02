@@ -67,6 +67,12 @@ enum Command {
             help = "Path of the coverage report, which may not exist yet"
         )]
         coverage_report: Option<String>,
+        #[arg(
+            long,
+            value_name = "COMMAND",
+            help = "Shell command that writes the coverage report, run by check --run-coverage"
+        )]
+        coverage_command: Option<String>,
         #[arg(long, help = "Also write the display limits with their default values")]
         all_defaults: bool,
     },
@@ -222,6 +228,7 @@ where
         Command::Init {
             coverage_format,
             coverage_report,
+            coverage_command,
             all_defaults,
         } => {
             let options = InitOptions {
@@ -229,6 +236,7 @@ where
                 exfile: cli.exfile,
                 format: coverage_format,
                 report: coverage_report,
+                coverage_command,
                 all_defaults,
             };
             init(&options).map(|response| {

@@ -23,6 +23,7 @@ fn config(format: Option<CoverageFormat>, report: Option<&str>) -> Config {
         version: 1,
         format,
         report: report.map(str::to_string),
+        coverage_command: None,
         max_coverage_problems_shown: DEFAULT_MAX_COVERAGE_PROBLEMS_SHOWN,
         max_entry_problems_shown: DEFAULT_MAX_ENTRY_PROBLEMS_SHOWN,
     }

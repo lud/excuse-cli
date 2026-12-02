@@ -14,6 +14,7 @@ pub struct InitOptions {
     pub exfile: Option<String>,
     pub format: Option<String>,
     pub report: Option<String>,
+    pub coverage_command: Option<String>,
     pub all_defaults: bool,
 }
 
@@ -23,6 +24,7 @@ pub struct InitResponse {
     pub excuse_file: String,
     pub format: String,
     pub report: String,
+    pub coverage_command: Option<String>,
 }
 
 pub fn init(options: &InitOptions) -> Result<InitResponse, Error> {
@@ -33,7 +35,12 @@ pub fn init(options: &InitOptions) -> Result<InitResponse, Error> {
     let report_path = paths::resolve(cwd, report);
     let written_report = paths::relative(paths::parent_dir(&excuse_path), &report_path);
 
-    let content = frontmatter_text(format, &written_report, options.all_defaults);
+    let content = frontmatter_text(
+        format,
+        &written_report,
+        options.coverage_command.as_deref(),
+        options.all_defaults,
+    );
     create_file(&excuse_path, &content)?;
 
     Ok(InitResponse {
@@ -41,6 +48,7 @@ pub fn init(options: &InitOptions) -> Result<InitResponse, Error> {
         excuse_file: paths::relative(cwd, &excuse_path),
         format: format.name().to_string(),
         report: paths::relative(cwd, &report_path),
+        coverage_command: options.coverage_command.clone(),
     })
 }
 
@@ -65,15 +73,29 @@ fn check_arguments(options: &InitOptions) -> Result<(CoverageFormat, &str), Erro
     if report.is_empty() {
         return Err(invalid("--coverage-report is empty".to_string()));
     }
+    if options.coverage_command.as_deref() == Some("") {
+        return Err(invalid("--coverage-command is empty".to_string()));
+    }
     Ok((format, report))
 }
 
-fn frontmatter_text(format: CoverageFormat, report: &str, all_defaults: bool) -> String {
+fn frontmatter_text(
+    format: CoverageFormat,
+    report: &str,
+    coverage_command: Option<&str>,
+    all_defaults: bool,
+) -> String {
     let mut text = format!(
         "+++\nversion = 1\nformat = \"{}\"\nreport = {}\n",
         format.name(),
         toml_basic_string(report)
     );
+    if let Some(command) = coverage_command {
+        text.push_str(&format!(
+            "coverage_command = {}\n",
+            toml_basic_string(command)
+        ));
+    }
     if all_defaults {
         text.push_str(&format!(
             "max_coverage_problems_shown = {DEFAULT_MAX_COVERAGE_PROBLEMS_SHOWN}\n\

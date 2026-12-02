@@ -438,6 +438,7 @@ mod config_values {
                 version: 1,
                 format: None,
                 report: None,
+                coverage_command: None,
                 max_coverage_problems_shown: 100,
                 max_entry_problems_shown: 5,
             }
@@ -453,13 +454,14 @@ mod config_values {
 
     #[test]
     fn every_key() {
-        let toml = "version = 1\nformat = \"lcov\"\nreport = \"cover/lcov.info\"\nmax_coverage_problems_shown = 20\nmax_entry_problems_shown = 7\n";
+        let toml = "version = 1\nformat = \"lcov\"\nreport = \"cover/lcov.info\"\ncoverage_command = \"mix coveralls.lcov\"\nmax_coverage_problems_shown = 20\nmax_entry_problems_shown = 7\n";
         assert_eq!(
             config(toml),
             Config {
                 version: 1,
                 format: Some(CoverageFormat::Lcov),
                 report: Some("cover/lcov.info".to_string()),
+                coverage_command: Some("mix coveralls.lcov".to_string()),
                 max_coverage_problems_shown: 20,
                 max_entry_problems_shown: 7,
             }
@@ -509,6 +511,51 @@ mod config_values {
 
         let toml = "version = 1\nreport = 'C:\\cover\\lcov.info'\n";
         assert_eq!(config(toml).report.as_deref(), Some("C:\\cover\\lcov.info"));
+    }
+
+    #[test]
+    fn coverage_command_is_kept_as_written() {
+        for (toml, expected) in [
+            (
+                "coverage_command = \"cd .. && mix coveralls.lcov\"\n",
+                "cd .. && mix coveralls.lcov",
+            ),
+            (
+                "coverage_command = \"(cd .. && mix coveralls.lcov)\"\n",
+                "(cd .. && mix coveralls.lcov)",
+            ),
+            (
+                "coverage_command = 'cargo llvm-cov --lcov --output-path \"my cover/lcov.info\"'\n",
+                "cargo llvm-cov --lcov --output-path \"my cover/lcov.info\"",
+            ),
+            (
+                "coverage_command = \"echo 'it''s' \\\\ $HOME\"\n",
+                "echo 'it''s' \\ $HOME",
+            ),
+            ("coverage_command = \"  npm test  \"\n", "  npm test  "),
+            ("coverage_command = \" \"\n", " "),
+            ("coverage_command = \"tést ✓\"\n", "tést ✓"),
+            (
+                "coverage_command = \"\"\"\nmix test\nmix coveralls.lcov\"\"\"\n",
+                "mix test\nmix coveralls.lcov",
+            ),
+            ("coverage_command = \"a\\tb\\u0001c\"\n", "a\tb\u{1}c"),
+        ] {
+            let toml = format!("version = 1\n{toml}");
+            assert_eq!(
+                config(&toml).coverage_command.as_deref(),
+                Some(expected),
+                "{toml:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn coverage_command_without_the_report() {
+        let config = config("version = 1\ncoverage_command = \"make cover\"\n");
+        assert_eq!(config.coverage_command.as_deref(), Some("make cover"));
+        assert_eq!(config.format, None);
+        assert_eq!(config.report, None);
     }
 
     #[test]
@@ -659,6 +706,37 @@ mod value_errors {
     }
 
     #[test]
+    fn coverage_command_of_another_type() {
+        for toml in [
+            "coverage_command = 3\n",
+            "coverage_command = true\n",
+            "coverage_command = [\"mix\", \"coveralls.lcov\"]\n",
+            "coverage_command = []\n",
+            "[coverage_command]\nrun = \"mix coveralls.lcov\"\n",
+            "coverage_command.run = \"mix coveralls.lcov\"\n",
+        ] {
+            assert_invalid_value(&format!("version = 1\n{toml}"), "coverage_command");
+        }
+    }
+
+    #[test]
+    fn empty_coverage_command() {
+        assert_invalid_value("version = 1\ncoverage_command = \"\"\n", "coverage_command");
+        assert_invalid_value("version = 1\ncoverage_command = ''\n", "coverage_command");
+        assert_invalid_value(
+            "version = 1\ncoverage_command = \"\"\"\"\"\"\n",
+            "coverage_command",
+        );
+    }
+
+    #[test]
+    fn invalid_coverage_command_is_reported_after_the_version() {
+        assert_unsupported_version("version = 2\ncoverage_command = \"\"\n", 2);
+        assert_invalid_version("version = 0\ncoverage_command = 3\n");
+        assert_missing_version("coverage_command = \"\"\n");
+    }
+
+    #[test]
     fn limit_of_another_type() {
         assert_invalid_value(
             "version = 1\nmax_coverage_problems_shown = \"100\"\n",
@@ -752,7 +830,7 @@ mod unknown_key_names {
     #[test]
     fn no_unknown_keys() {
         assert!(unknown_keys("version = 1\n").is_empty());
-        let toml = "version = 1\nformat = \"lcov\"\nreport = \"r\"\nmax_coverage_problems_shown = 1\nmax_entry_problems_shown = 1\n";
+        let toml = "version = 1\nformat = \"lcov\"\nreport = \"r\"\ncoverage_command = \"c\"\nmax_coverage_problems_shown = 1\nmax_entry_problems_shown = 1\n";
         assert!(unknown_keys(toml).is_empty());
     }
 
@@ -785,6 +863,16 @@ mod unknown_key_names {
         assert_eq!(
             unknown_keys("version = 1\nmax_entry_problem_shown = 1\nreports = \"r\"\n"),
             ["max_entry_problem_shown", "reports"]
+        );
+        assert_eq!(
+            unknown_keys(
+                "version = 1\ncoverage-command = \"c\"\ncoverage_commands = \"c\"\ncommand = \"c\"\n"
+            ),
+            ["coverage-command", "coverage_commands", "command"]
+        );
+        assert_eq!(
+            config("version = 1\ncoverage-command = \"c\"\n").coverage_command,
+            None
         );
     }
 

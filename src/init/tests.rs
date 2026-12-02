@@ -15,7 +15,15 @@ fn options(cwd: &str, format: Option<&str>, report: Option<&str>) -> InitOptions
         exfile: None,
         format: format.map(str::to_string),
         report: report.map(str::to_string),
+        coverage_command: None,
         all_defaults: false,
+    }
+}
+
+fn with_command(cwd: &str, command: &str) -> InitOptions {
+    InitOptions {
+        coverage_command: Some(command.to_string()),
+        ..lcov(cwd, "cover/lcov.info")
     }
 }
 
@@ -51,6 +59,7 @@ fn response(excuse_file: &str, report: &str) -> InitResponse {
         excuse_file: excuse_file.to_string(),
         format: "lcov".to_string(),
         report: report.to_string(),
+        coverage_command: None,
     }
 }
 
@@ -71,6 +80,7 @@ fn lcov_config(report: &str) -> Config {
         version: 1,
         format: Some(CoverageFormat::Lcov),
         report: Some(report.to_string()),
+        coverage_command: None,
         max_coverage_problems_shown: DEFAULT_MAX_COVERAGE_PROBLEMS_SHOWN,
         max_entry_problems_shown: DEFAULT_MAX_ENTRY_PROBLEMS_SHOWN,
     }
@@ -450,6 +460,206 @@ mod report_path {
     }
 }
 
+mod coverage_command {
+    use super::*;
+
+    fn command_config(command: &str) -> Config {
+        Config {
+            coverage_command: Some(command.to_string()),
+            ..lcov_config("cover/lcov.info")
+        }
+    }
+
+    #[test]
+    fn written_after_the_report() {
+        let tmp = TestDir::new();
+        let cwd = tmp.dir("proj");
+        run(&with_command(&cwd, "mix coveralls.lcov"));
+        assert_eq!(
+            read(&tmp.path("proj/test-excuses.txt")),
+            "+++\nversion = 1\nformat = \"lcov\"\nreport = \"cover/lcov.info\"\n\
+             coverage_command = \"mix coveralls.lcov\"\n+++\n"
+        );
+    }
+
+    #[test]
+    fn written_before_the_limits() {
+        let tmp = TestDir::new();
+        let cwd = tmp.dir("proj");
+        let options = InitOptions {
+            all_defaults: true,
+            ..with_command(&cwd, "mix coveralls.lcov")
+        };
+        run(&options);
+        assert_eq!(
+            read(&tmp.path("proj/test-excuses.txt")),
+            "+++\nversion = 1\nformat = \"lcov\"\nreport = \"cover/lcov.info\"\n\
+             coverage_command = \"mix coveralls.lcov\"\n\
+             max_coverage_problems_shown = 100\nmax_entry_problems_shown = 5\n+++\n"
+        );
+    }
+
+    #[test]
+    fn in_the_response() {
+        let tmp = TestDir::new();
+        let cwd = tmp.dir("proj");
+        assert_eq!(
+            run(&with_command(&cwd, "mix coveralls.lcov")),
+            InitResponse {
+                coverage_command: Some("mix coveralls.lcov".to_string()),
+                ..response("test-excuses.txt", "cover/lcov.info")
+            }
+        );
+    }
+
+    #[test]
+    fn absent_from_the_file_and_the_response_without_the_option() {
+        let tmp = TestDir::new();
+        let cwd = tmp.dir("proj");
+        assert_eq!(run(&lcov(&cwd, "cover/lcov.info")).coverage_command, None);
+        let content = read(&tmp.path("proj/test-excuses.txt"));
+        assert!(!content.contains("coverage_command"), "{content}");
+        assert_eq!(
+            read_config(&tmp.path("proj/test-excuses.txt")).coverage_command,
+            None
+        );
+    }
+
+    #[test]
+    fn the_file_parses_back_to_its_configuration() {
+        for all_defaults in [false, true] {
+            let tmp = TestDir::new();
+            let cwd = tmp.dir("proj");
+            let options = InitOptions {
+                all_defaults,
+                ..with_command(&cwd, "mix coveralls.lcov")
+            };
+            run(&options);
+            let path = tmp.path("proj/test-excuses.txt");
+            let bytes = fs::read(&path).expect("reading the excuse file");
+            let document = parse_document(&bytes).expect("a valid excuse file");
+            assert_eq!(
+                document.frontmatter.config,
+                command_config("mix coveralls.lcov")
+            );
+            assert!(document.frontmatter.unknown_keys.is_empty());
+        }
+    }
+
+    #[test]
+    fn the_file_is_already_normalized() {
+        for all_defaults in [false, true] {
+            let tmp = TestDir::new();
+            let cwd = tmp.dir("proj");
+            let options = InitOptions {
+                all_defaults,
+                ..with_command(&cwd, "cd .. && mix coveralls.lcov")
+            };
+            run(&options);
+            let content = read(&tmp.path("proj/test-excuses.txt"));
+            let document = parse_document(content.as_bytes()).expect("a valid excuse file");
+            assert_eq!(format_document(&document), content);
+        }
+    }
+
+    #[test]
+    fn written_as_given() {
+        for command in [
+            "cd .. && mix coveralls.lcov",
+            "(cd .. && mix coveralls.lcov)",
+            "  npm test  ",
+            " ",
+            "echo $HOME ~ *.rs; true",
+            "tést ✓",
+            "./cover.sh",
+            "../cover.sh",
+            "/usr/bin/cover",
+        ] {
+            let tmp = TestDir::new();
+            let cwd = tmp.dir("proj");
+            assert_eq!(
+                run(&with_command(&cwd, command))
+                    .coverage_command
+                    .as_deref(),
+                Some(command),
+                "{command:?}"
+            );
+            assert_eq!(
+                read_config(&tmp.path("proj/test-excuses.txt")),
+                command_config(command),
+                "{command:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn not_resolved_as_a_path_with_the_exfile_option() {
+        let tmp = TestDir::new();
+        let cwd = tmp.dir("proj/lib");
+        let options = InitOptions {
+            exfile: Some("../test-excuses.txt".to_string()),
+            ..with_command(&cwd, "./cover.sh")
+        };
+        assert_eq!(
+            run(&options).coverage_command.as_deref(),
+            Some("./cover.sh")
+        );
+        assert_eq!(
+            read_config(&tmp.path("proj/test-excuses.txt"))
+                .coverage_command
+                .as_deref(),
+            Some("./cover.sh")
+        );
+    }
+
+    #[test]
+    fn quotes_and_backslashes_are_escaped_in_a_basic_string() {
+        let tmp = TestDir::new();
+        let cwd = tmp.dir("proj");
+        let command = r#"sh -c "echo 'a' \"b\"" \c"#;
+        run(&with_command(&cwd, command));
+        assert_eq!(
+            read(&tmp.path("proj/test-excuses.txt")),
+            "+++\nversion = 1\nformat = \"lcov\"\nreport = \"cover/lcov.info\"\n\
+             coverage_command = \"sh -c \\\"echo 'a' \\\\\\\"b\\\\\\\"\\\" \\\\c\"\n+++\n"
+        );
+        assert_eq!(
+            read_config(&tmp.path("proj/test-excuses.txt")),
+            command_config(command)
+        );
+    }
+
+    #[test]
+    fn control_characters_read_back_as_written() {
+        for command in [
+            "a\tb",
+            "mix test\nmix coveralls.lcov",
+            "a\r\nb",
+            "a\u{1}b",
+            "a\u{1f}b",
+            "a\u{7f}b",
+            "x\n+++\ny",
+            "a'''b\"\"\"c",
+            "trailing\\",
+        ] {
+            let tmp = TestDir::new();
+            let cwd = tmp.dir("proj");
+            run(&with_command(&cwd, command));
+            let content = read(&tmp.path("proj/test-excuses.txt"));
+            assert_eq!(
+                content.matches('\n').count(),
+                6,
+                "{command:?} is written on one line: {content:?}"
+            );
+            assert_eq!(
+                read_config(&tmp.path("proj/test-excuses.txt")),
+                command_config(command),
+                "{command:?}"
+            );
+        }
+    }
+}
+
 mod existing_path {
     use super::*;
 
@@ -662,6 +872,50 @@ mod arguments {
     }
 
     #[test]
+    fn empty_coverage_command() {
+        let tmp = TestDir::new();
+        let cwd = tmp.dir("proj");
+        assert_invalid_arguments(&with_command(&cwd, ""), "--coverage-command is empty");
+    }
+
+    #[test]
+    fn empty_coverage_command_comes_after_the_other_checks() {
+        let tmp = TestDir::new();
+        let cwd = tmp.dir("proj");
+        let with_empty_command = |options: InitOptions| InitOptions {
+            coverage_command: Some(String::new()),
+            ..options
+        };
+        assert_invalid_arguments(
+            &with_empty_command(options(&cwd, None, None)),
+            "missing --coverage-format and --coverage-report",
+        );
+        assert_invalid_arguments(
+            &with_empty_command(options(&cwd, Some("nope"), Some("cover/lcov.info"))),
+            r#"unknown coverage format "nope", supported formats: lcov"#,
+        );
+        assert_invalid_arguments(
+            &with_empty_command(lcov(&cwd, "")),
+            "--coverage-report is empty",
+        );
+    }
+
+    #[test]
+    fn empty_coverage_command_is_checked_before_the_disk() {
+        let tmp = TestDir::new();
+        let cwd = tmp.dir("proj");
+        let existing = tmp.file("proj/test-excuses.txt", "kept\n");
+        assert_invalid_arguments(&with_command(&cwd, ""), "--coverage-command is empty");
+        assert_eq!(read(&existing), "kept\n");
+
+        let missing_dir = InitOptions {
+            exfile: Some("new/x.txt".to_string()),
+            ..with_command(&cwd, "")
+        };
+        assert_invalid_arguments(&missing_dir, "--coverage-command is empty");
+    }
+
+    #[test]
     fn arguments_are_checked_before_the_disk() {
         let tmp = TestDir::new();
         let cwd = tmp.dir("proj");
@@ -686,6 +940,7 @@ mod arguments {
         error(&options(&cwd, Some("nope"), Some("cover/lcov.info")));
         error(&lcov(&cwd, ""));
         error(&options(&cwd, None, None));
+        error(&with_command(&cwd, ""));
         assert!(!fs::exists(tmp.path("proj/test-excuses.txt")).expect("looking at the path"));
     }
 }
@@ -700,6 +955,7 @@ mod json_encoding {
             excuse_file: "../test-excuses.txt".to_string(),
             format: "lcov".to_string(),
             report: "../cover/lcov.info".to_string(),
+            coverage_command: Some("cd .. && mix coveralls.lcov".to_string()),
         };
         assert_eq!(
             serde_json::to_value(&response).expect("encoding"),
@@ -708,7 +964,23 @@ mod json_encoding {
                 "excuse_file": "../test-excuses.txt",
                 "format": "lcov",
                 "report": "../cover/lcov.info",
+                "coverage_command": "cd .. && mix coveralls.lcov",
             })
+        );
+    }
+
+    #[test]
+    fn response_without_coverage_command() {
+        let response = InitResponse {
+            status: Status::Ok,
+            excuse_file: "test-excuses.txt".to_string(),
+            format: "lcov".to_string(),
+            report: "cover/lcov.info".to_string(),
+            coverage_command: None,
+        };
+        assert_eq!(
+            serde_json::to_string(&response).expect("encoding"),
+            r#"{"status":"ok","excuse_file":"test-excuses.txt","format":"lcov","report":"cover/lcov.info","coverage_command":null}"#
         );
     }
 }

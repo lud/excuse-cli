@@ -725,7 +725,7 @@ mod help_and_version {
             "Format of the coverage report (supported formats: {})",
             crate::coverage_format::CoverageFormat::names().join(", ")
         );
-        let cases: [(Option<&str>, &str, &str, Option<&str>); 12] = [
+        let cases: [(Option<&str>, &str, &str, Option<&str>); 13] = [
             (
                 None,
                 "format",
@@ -749,6 +749,12 @@ mod help_and_version {
                 "coverage_report",
                 "Path of the coverage report, which may not exist yet",
                 Some("PATH"),
+            ),
+            (
+                Some("init"),
+                "coverage_command",
+                "Shell command that writes the coverage report, run by check --run-coverage",
+                Some("COMMAND"),
             ),
             (
                 Some("init"),
@@ -2889,6 +2895,7 @@ mod init_command {
                 "init",
                 "--coverage-format=lcov",
                 "--coverage-report=../cover/lcov.info",
+                "--coverage-command=mix coveralls.lcov",
                 "--exfile",
                 "../test-excuses.txt",
             ],
@@ -2900,6 +2907,7 @@ mod init_command {
             exfile: Some("../test-excuses.txt".to_string()),
             format: Some("lcov".to_string()),
             report: Some("../cover/lcov.info".to_string()),
+            coverage_command: Some("mix coveralls.lcov".to_string()),
             all_defaults: false,
         })
         .expect("the core init");
@@ -2931,7 +2939,88 @@ mod init_command {
                 "excuse_file": "test-excuses.txt",
                 "format": "lcov",
                 "report": "cover/lcov.info",
+                "coverage_command": null,
             })
+        );
+    }
+
+    #[test]
+    fn coverage_command() {
+        let tmp = TestDir::new();
+        let cwd = tmp.dir("proj");
+        let output = excuse(
+            &cwd,
+            &[
+                "init",
+                "--coverage-format",
+                "lcov",
+                "--coverage-report",
+                "cover/lcov.info",
+                "--coverage-command",
+                "cd .. && mix coveralls.lcov",
+            ],
+        );
+        assert_eq!(output.code, OK, "{}", output.stderr);
+        assert_eq!(output.stderr, "");
+        assert_eq!(
+            output.stdout,
+            "status: ok\nexcuse_file: test-excuses.txt\nformat: lcov\nreport: cover/lcov.info\n\
+             coverage_command: cd .. && mix coveralls.lcov\n"
+        );
+        assert_eq!(
+            read(&tmp.path("proj/test-excuses.txt")),
+            "+++\nversion = 1\nformat = \"lcov\"\nreport = \"cover/lcov.info\"\n\
+             coverage_command = \"cd .. && mix coveralls.lcov\"\n+++\n"
+        );
+    }
+
+    #[test]
+    fn coverage_command_in_json() {
+        let tmp = TestDir::new();
+        let cwd = tmp.dir("proj");
+        let output = excuse(
+            &cwd,
+            &[
+                "init",
+                "--format=json",
+                "--coverage-format=lcov",
+                "--coverage-report=cover/lcov.info",
+                "--coverage-command=mix coveralls.lcov",
+            ],
+        );
+        assert_eq!(output.code, OK, "{}", output.stderr);
+        assert_eq!(
+            json_line(&output.stdout),
+            json!({
+                "status": "ok",
+                "excuse_file": "test-excuses.txt",
+                "format": "lcov",
+                "report": "cover/lcov.info",
+                "coverage_command": "mix coveralls.lcov",
+            })
+        );
+    }
+
+    #[test]
+    fn coverage_command_starting_with_a_dash() {
+        let tmp = TestDir::new();
+        let cwd = tmp.dir("proj");
+        let output = excuse(
+            &cwd,
+            &[
+                "init",
+                "--coverage-format",
+                "lcov",
+                "--coverage-report",
+                "cover/lcov.info",
+                "--coverage-command=-x",
+            ],
+        );
+        assert_eq!(output.code, OK, "{}", output.stderr);
+        assert_eq!(
+            read(&tmp.path("proj/test-excuses.txt")),
+            "+++\nversion = 1\nformat = \"lcov\"\nreport = \"cover/lcov.info\"\n\
+             coverage_command = \"-x\"\n+++\n"
         );
     }
 
@@ -3054,6 +3143,29 @@ mod init_command {
                 &["init", "--coverage-format", "lcov", "--coverage-report="][..],
                 "--coverage-report is empty",
             ),
+            (
+                &[
+                    "init",
+                    "--coverage-format",
+                    "lcov",
+                    "--coverage-report",
+                    "c.info",
+                    "--coverage-command=",
+                ][..],
+                "--coverage-command is empty",
+            ),
+            (
+                &[
+                    "init",
+                    "--coverage-format",
+                    "lcov",
+                    "--coverage-report",
+                    "c.info",
+                    "--coverage-command",
+                    "",
+                ][..],
+                "--coverage-command is empty",
+            ),
         ] {
             let output = excuse(&cwd, args);
             assert_eq!(output.code, CANNOT_RUN, "{args:?}");
@@ -3129,7 +3241,12 @@ mod init_command {
         let tmp = TestDir::new();
         let output = excuse(&tmp.dir("empty"), &["init", "--help"]);
         assert_eq!(output.code, OK);
-        for option in ["--coverage-format", "--coverage-report", "--all-defaults"] {
+        for option in [
+            "--coverage-format",
+            "--coverage-report",
+            "--coverage-command",
+            "--all-defaults",
+        ] {
             assert!(output.stdout.contains(option), "{}", output.stdout);
         }
         let output = excuse(&tmp.dir("empty"), &["--help"]);

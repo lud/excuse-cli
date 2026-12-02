@@ -18,12 +18,14 @@ const DELIMITER_LINES: u32 = 2;
 const KEY_VERSION: &str = "version";
 const KEY_FORMAT: &str = "format";
 const KEY_REPORT: &str = "report";
+const KEY_COVERAGE_COMMAND: &str = "coverage_command";
 const KEY_MAX_COVERAGE_PROBLEMS_SHOWN: &str = "max_coverage_problems_shown";
 const KEY_MAX_ENTRY_PROBLEMS_SHOWN: &str = "max_entry_problems_shown";
-const KNOWN_KEYS: [&str; 5] = [
+const KNOWN_KEYS: [&str; 6] = [
     KEY_VERSION,
     KEY_FORMAT,
     KEY_REPORT,
+    KEY_COVERAGE_COMMAND,
     KEY_MAX_COVERAGE_PROBLEMS_SHOWN,
     KEY_MAX_ENTRY_PROBLEMS_SHOWN,
 ];
@@ -33,6 +35,7 @@ pub(crate) struct Config {
     pub(crate) version: u32,
     pub(crate) format: Option<CoverageFormat>,
     pub(crate) report: Option<String>,
+    pub(crate) coverage_command: Option<String>,
     pub(crate) max_coverage_problems_shown: u32,
     pub(crate) max_entry_problems_shown: u32,
 }
@@ -145,7 +148,8 @@ fn read_config(table: &Table) -> Result<Config, FrontmatterError> {
     Ok(Config {
         version,
         format: read_format(table)?,
-        report: read_report(table)?,
+        report: read_non_empty_string(table, KEY_REPORT)?,
+        coverage_command: read_non_empty_string(table, KEY_COVERAGE_COMMAND)?,
         max_coverage_problems_shown: read_limit(
             table,
             KEY_MAX_COVERAGE_PROBLEMS_SHOWN,
@@ -189,10 +193,10 @@ fn read_format(table: &Table) -> Result<Option<CoverageFormat>, FrontmatterError
     }
 }
 
-fn read_report(table: &Table) -> Result<Option<String>, FrontmatterError> {
-    match read_string(table, KEY_REPORT)? {
-        Some(report) if report.is_empty() => Err(invalid_value(KEY_REPORT)),
-        report => Ok(report),
+fn read_non_empty_string(table: &Table, key: &str) -> Result<Option<String>, FrontmatterError> {
+    match read_string(table, key)? {
+        Some(value) if value.is_empty() => Err(invalid_value(key)),
+        value => Ok(value),
     }
 }
 
