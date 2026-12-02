@@ -3,6 +3,7 @@ pub mod add_text;
 mod atomic_write;
 pub mod check;
 pub mod check_text;
+pub mod claude_code_hook;
 pub mod cli;
 mod coverage_command;
 pub mod coverage_comparison;
@@ -30,6 +31,7 @@ pub mod relocate;
 pub mod relocate_text;
 pub mod rm;
 pub mod rm_text;
+pub mod session_dir;
 pub mod warning;
 
 #[cfg(test)]

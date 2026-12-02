@@ -638,7 +638,9 @@ mod help_and_version {
         let help = assert_help(&["--help"]);
         assert_eq!(
             listed_commands(&help),
-            ["init", "check", "add", "rm", "relocate", "rehash", "help"],
+            [
+                "init", "check", "add", "rm", "relocate", "rehash", "hook", "help"
+            ],
             "{help}"
         );
     }
@@ -707,6 +709,7 @@ mod help_and_version {
                 "rehash",
                 "Record the hash of the current code of entries whose code changed",
             ),
+            ("hook", "Run as the hook of a coding agent"),
         ] {
             assert_eq!(
                 subcommand(&command, name)
@@ -717,6 +720,31 @@ mod help_and_version {
                 "command {name}"
             );
         }
+    }
+
+    #[test]
+    fn help_of_the_claude_code_hook() {
+        let command = command();
+        let claude_code = subcommand(subcommand(&command, "hook"), "claude-code");
+        assert_eq!(
+            claude_code.get_about().map(ToString::to_string).as_deref(),
+            Some("Answer a hook of Claude Code, reading its input on stdin")
+        );
+        let event = argument(claude_code, "event");
+        assert_eq!(
+            help_of(event).as_deref(),
+            Some("Event the hook is configured on")
+        );
+        assert_eq!(value_names_of(event), Some(vec!["EVENT".to_string()]));
+        let values: Vec<String> = event
+            .get_possible_values()
+            .iter()
+            .map(|value| value.get_name().to_string())
+            .collect();
+        assert!(
+            values.contains(&"user-prompt-submit".to_string()),
+            "{values:?}"
+        );
     }
 
     #[test]
@@ -851,7 +879,7 @@ mod help_and_version {
 
     #[test]
     fn global_options_have_their_own_heading_after_the_options_of_the_command() {
-        let help_args: [&[&str]; 7] = [
+        let help_args: [&[&str]; 9] = [
             &["--help"],
             &["init", "--help"],
             &["check", "--help"],
@@ -859,6 +887,8 @@ mod help_and_version {
             &["rm", "--help"],
             &["relocate", "--help"],
             &["rehash", "--help"],
+            &["hook", "--help"],
+            &["hook", "claude-code", "--help"],
         ];
         for args in help_args {
             let help = assert_help(args);
@@ -3517,5 +3547,256 @@ mod check_run_coverage {
             "{}",
             output.stdout
         );
+    }
+}
+
+mod hook_user_prompt_submit {
+    use super::*;
+    use crate::mailbox;
+    use std::fs;
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+
+    const EVENT: [&str; 3] = ["hook", "claude-code", "user-prompt-submit"];
+
+    struct FailingReader;
+
+    impl std::io::Read for FailingReader {
+        fn read(&mut self, _buf: &mut [u8]) -> std::io::Result<usize> {
+            Err(std::io::Error::other("the pipe broke"))
+        }
+    }
+
+    // `proj` is the current directory, without an excuse file; `temp` stands for
+    // the temporary directory of the system.
+    struct Setup {
+        tmp: TestDir,
+        uid: u32,
+    }
+
+    impl Setup {
+        fn new() -> Setup {
+            let tmp = TestDir::new();
+            tmp.dir("proj");
+            tmp.dir("temp");
+            let uid = fs::metadata(tmp.path(""))
+                .expect("reading the test directory")
+                .uid();
+            Setup { tmp, uid }
+        }
+
+        fn root(&self) -> String {
+            self.tmp.path(&format!("temp/excuse-{}", self.uid))
+        }
+
+        fn mailbox(&self, id: &str) -> String {
+            format!("{}/claude-code/{id}/mailbox", self.root())
+        }
+
+        fn post(&self, id: &str, message: &str) {
+            fs::create_dir_all(format!("{}/claude-code/{id}", self.root()))
+                .expect("creating the session directory");
+            fs::set_permissions(self.root(), fs::Permissions::from_mode(0o700))
+                .expect("setting the mode");
+            mailbox::post(&self.mailbox(id), message).expect("posting a message");
+        }
+
+        fn pending(&self, id: &str) -> Vec<String> {
+            mailbox::take(&self.mailbox(id)).expect("taking the messages left")
+        }
+
+        fn run_reading(&self, args: &[&str], stdin: &mut dyn std::io::Read) -> Output {
+            let mut stdout = Vec::new();
+            let mut stderr = Vec::new();
+            let mut argv = vec!["excuse"];
+            argv.extend_from_slice(args);
+            let code = run_with(
+                argv,
+                &self.tmp.path("proj"),
+                &self.tmp.path("temp"),
+                stdin,
+                &mut stdout,
+                &mut stderr,
+            );
+            Output {
+                code,
+                stdout: String::from_utf8(stdout).expect("UTF-8 on stdout"),
+                stderr: String::from_utf8(stderr).expect("UTF-8 on stderr"),
+            }
+        }
+
+        fn run(&self, args: &[&str], input: &str) -> Output {
+            self.run_reading(args, &mut input.as_bytes())
+        }
+
+        fn submit(&self, id: &str) -> Output {
+            self.run(
+                &EVENT,
+                &format!(r#"{{"session_id":"{id}","prompt":"go on"}}"#),
+            )
+        }
+    }
+
+    fn context_answer(context: &str) -> Value {
+        json!({
+            "hookSpecificOutput": {
+                "hookEventName": "UserPromptSubmit",
+                "additionalContext": context,
+            }
+        })
+    }
+
+    fn assert_answer(output: &Output, expected: Value) {
+        assert_eq!(output.code, OK, "{}", output.stderr);
+        assert_eq!(output.stderr, "");
+        assert_eq!(json_line(&output.stdout), expected);
+    }
+
+    fn assert_system_message(output: &Output, message: &str) {
+        assert_answer(output, json!({"systemMessage": message}));
+    }
+
+    #[test]
+    fn no_message_gives_no_answer() {
+        let setup = Setup::new();
+        let output = setup.submit("abc");
+        assert_eq!(output.code, OK, "{}", output.stderr);
+        assert_eq!(output.stdout, "");
+        assert_eq!(output.stderr, "");
+    }
+
+    #[test]
+    fn pending_messages_are_the_additional_context() {
+        let setup = Setup::new();
+        setup.post("abc", "first\n");
+        setup.post("abc", "second \"quoted\"\r\n");
+        let output = setup.submit("abc");
+        assert_answer(&output, context_answer("first\n\nsecond \"quoted\""));
+        assert_eq!(setup.pending("abc"), Vec::<String>::new());
+    }
+
+    #[test]
+    fn an_empty_message_gives_an_empty_context() {
+        let setup = Setup::new();
+        setup.post("abc", "");
+        assert_answer(&setup.submit("abc"), context_answer(""));
+    }
+
+    #[test]
+    fn the_format_and_the_excuse_file_options_change_nothing() {
+        for options in [
+            &["--format", "json"][..],
+            &["--format", "text"][..],
+            &["--exfile", "missing.txt"][..],
+        ] {
+            let setup = Setup::new();
+            setup.post("abc", "hello");
+            let mut args = EVENT.to_vec();
+            args.extend_from_slice(options);
+            let output = setup.run(&args, r#"{"session_id":"abc"}"#);
+            assert_answer(&output, context_answer("hello"));
+        }
+    }
+
+    #[test]
+    fn invalid_input_is_a_system_message() {
+        let setup = Setup::new();
+        let output = setup.run(&EVENT, r#"{"prompt":"go on"}"#);
+        assert_system_message(
+            &output,
+            "excuse: invalid input from Claude Code\n  caused by: no session_id string",
+        );
+    }
+
+    #[test]
+    fn empty_input_is_not_json() {
+        let setup = Setup::new();
+        let expected = serde_json::from_str::<Value>("").expect_err("empty input");
+        assert_system_message(
+            &setup.run(&EVENT, ""),
+            &format!("excuse: invalid input from Claude Code\n  caused by: not JSON: {expected}"),
+        );
+    }
+
+    #[test]
+    fn unreadable_input_is_a_system_message() {
+        let setup = Setup::new();
+        let output = setup.run_reading(&EVENT, &mut FailingReader);
+        assert_system_message(
+            &output,
+            "excuse: invalid input from Claude Code\n  caused by: cannot read the input: the pipe broke",
+        );
+    }
+
+    #[test]
+    fn a_refused_directory_is_a_system_message_with_a_relative_path() {
+        let setup = Setup::new();
+        setup.post("abc", "kept");
+        fs::set_permissions(setup.root(), fs::Permissions::from_mode(0o777))
+            .expect("setting the mode");
+        let output = setup.submit("abc");
+        assert_system_message(
+            &output,
+            &format!(
+                "excuse: cannot use the state of the hook at ../temp/excuse-{}\n  caused by: can be written by other users",
+                setup.uid
+            ),
+        );
+        assert_eq!(setup.pending("abc"), ["kept"]);
+    }
+
+    #[test]
+    fn errors_are_a_system_message_even_when_json_is_asked() {
+        let setup = Setup::new();
+        let mut args = EVENT.to_vec();
+        args.extend_from_slice(&["--format", "json"]);
+        let output = setup.run(&args, "{}");
+        assert_system_message(
+            &output,
+            "excuse: invalid input from Claude Code\n  caused by: no session_id string",
+        );
+    }
+
+    #[test]
+    fn argument_errors_exit_with_cannot_run_before_reading_the_input() {
+        for args in [
+            &["hook"][..],
+            &["hook", "claude-code"][..],
+            &["hook", "claude-code", "user_prompt_submit"][..],
+            &["hook", "claude-code", "UserPromptSubmit"][..],
+            &["hook", "claude-code", "user-prompt-submit", "extra"][..],
+            &["hook", "claude_code", "user-prompt-submit"][..],
+            &["hook", "codex", "user-prompt-submit"][..],
+        ] {
+            let setup = Setup::new();
+            let output = setup.run_reading(args, &mut FailingReader);
+            assert_eq!(output.code, CANNOT_RUN, "args {args:?}");
+            assert_eq!(output.stdout, "", "args {args:?}");
+            assert!(!output.stderr.is_empty(), "args {args:?}");
+            assert!(!fs::exists(setup.root()).expect("looking"), "args {args:?}");
+        }
+    }
+
+    #[test]
+    fn a_mistyped_event_is_named_in_the_message() {
+        let setup = Setup::new();
+        let output = setup.run(&["hook", "claude-code", "user-prompt"], "{}");
+        assert_eq!(output.code, CANNOT_RUN);
+        assert!(output.stderr.contains("user-prompt"), "{}", output.stderr);
+    }
+
+    #[test]
+    fn the_other_commands_do_not_read_the_input() {
+        let tmp = excused_project();
+        let mut stdout = Vec::new();
+        let mut stderr = Vec::new();
+        let code = run_with(
+            ["excuse", "check"],
+            &tmp.path("proj"),
+            &tmp.dir("temp"),
+            &mut FailingReader,
+            &mut stdout,
+            &mut stderr,
+        );
+        assert_eq!(code, OK, "{}", String::from_utf8_lossy(&stderr));
     }
 }

@@ -1,6 +1,7 @@
 use thiserror::Error;
 
 use crate::add::AddProblem;
+use crate::claude_code_hook::HookInputError;
 use crate::coverage_report::ReportError;
 use crate::entry_checks::EntryCheckError;
 use crate::excuse_document::DocumentError;
@@ -71,6 +72,11 @@ pub enum Error {
     },
     #[error("the coverage command did not write the coverage report {path}")]
     CoverageReportNotUpdated { path: String },
+    #[error("invalid input from Claude Code")]
+    HookInputInvalid {
+        #[source]
+        source: HookInputError,
+    },
     #[error("cannot use the state of the hook at {path}")]
     HookStateUnusable {
         path: String,
@@ -108,6 +114,7 @@ impl Error {
             Error::CoverageCommandFailed { .. } => "coverage_command_failed",
             Error::CoverageReportNotUpdated { .. } => "coverage_report_not_updated",
             Error::HookStateUnusable { .. } => "hook_state_unusable",
+            Error::HookInputInvalid { .. } => "hook_input_invalid",
         }
     }
 }
@@ -269,6 +276,11 @@ impl serde::Serialize for Details<'_> {
             }
             Error::CoverageReportNotUpdated { path } => path_only(serializer, path),
             Error::HookStateUnusable { path, source } => path_and_cause(serializer, path, source),
+            Error::HookInputInvalid { source } => {
+                let mut state = serializer.serialize_struct("Details", 1)?;
+                state.serialize_field("cause", &source.to_string())?;
+                state.end()
+            }
         }
     }
 }

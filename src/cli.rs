@@ -1,6 +1,6 @@
 use std::cell::RefCell;
 use std::ffi::OsString;
-use std::io::Write;
+use std::io::{Read, Write};
 
 use clap::error::ErrorKind;
 use clap::{ArgGroup, Parser, Subcommand, ValueEnum};
@@ -9,6 +9,9 @@ use crate::add::{AddOptions, add};
 use crate::add_text::render_add;
 use crate::check::{CheckOptions, check};
 use crate::check_text::render_check;
+use crate::claude_code_hook::{
+    UserPromptSubmitOptions, UserPromptSubmitResponse, user_prompt_submit,
+};
 use crate::coverage_format::CoverageFormat;
 use crate::error::Error;
 use crate::error_text::render_error;
@@ -133,6 +136,29 @@ enum Command {
         #[arg(long, group = "target", help = "Rehash every entry of the excuse file")]
         all: bool,
     },
+    #[command(about = "Run as the hook of a coding agent")]
+    Hook {
+        #[command(subcommand)]
+        agent: HookAgent,
+    },
+}
+
+#[derive(Subcommand)]
+enum HookAgent {
+    #[command(about = "Answer a hook of Claude Code, reading its input on stdin")]
+    ClaudeCode {
+        #[arg(
+            value_enum,
+            value_name = "EVENT",
+            help = "Event the hook is configured on"
+        )]
+        event: ClaudeCodeEvent,
+    },
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum ClaudeCodeEvent {
+    UserPromptSubmit,
 }
 
 fn coverage_format_help() -> String {
@@ -154,6 +180,8 @@ pub fn main() -> i32 {
     run_in(
         std::env::args_os(),
         cwd,
+        &system_temp_dir(),
+        &mut std::io::stdin(),
         &mut std::io::stdout().lock(),
         &mut std::io::stderr().lock(),
     )
@@ -164,10 +192,43 @@ where
     I: IntoIterator<Item = T>,
     T: Into<OsString> + Clone,
 {
-    run_in(args, Some(cwd.to_string()), stdout, stderr)
+    run_with(
+        args,
+        cwd,
+        &system_temp_dir(),
+        &mut std::io::stdin(),
+        stdout,
+        stderr,
+    )
 }
 
-fn run_in<I, T>(args: I, cwd: Option<String>, stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32
+pub fn run_with<I, T>(
+    args: I,
+    cwd: &str,
+    temp_dir: &str,
+    stdin: &mut dyn Read,
+    stdout: &mut dyn Write,
+    stderr: &mut dyn Write,
+) -> i32
+where
+    I: IntoIterator<Item = T>,
+    T: Into<OsString> + Clone,
+{
+    run_in(args, Some(cwd.to_string()), temp_dir, stdin, stdout, stderr)
+}
+
+fn system_temp_dir() -> String {
+    std::env::temp_dir().to_string_lossy().into_owned()
+}
+
+fn run_in<I, T>(
+    args: I,
+    cwd: Option<String>,
+    temp_dir: &str,
+    stdin: &mut dyn Read,
+    stdout: &mut dyn Write,
+    stderr: &mut dyn Write,
+) -> i32
 where
     I: IntoIterator<Item = T>,
     T: Into<OsString> + Clone,
@@ -180,7 +241,11 @@ where
     let json = cli.format == Some(Format::Json);
 
     let Some(cwd) = cwd else {
-        return report_error(&Error::CurrentDirUnavailable, "", json, stderr);
+        let error = Error::CurrentDirUnavailable;
+        return match cli.command {
+            Command::Hook { .. } => answer_hook(Err(error), "", stdout),
+            _ => report_error(&error, "", json, stderr),
+        };
     };
 
     // Warnings and the output of the coverage command both go to stderr during a check.
@@ -301,6 +366,21 @@ where
                 )
             })
         }
+        Command::Hook {
+            agent: HookAgent::ClaudeCode { event },
+        } => {
+            let answer = match event {
+                ClaudeCodeEvent::UserPromptSubmit => {
+                    let options = UserPromptSubmitOptions {
+                        temp_dir: temp_dir.to_string(),
+                        // SAFETY: getuid has no precondition and cannot fail.
+                        uid: unsafe { libc::getuid() },
+                    };
+                    user_prompt_submit(&options, stdin).map(user_prompt_submit_answer)
+                }
+            };
+            return answer_hook(answer, &cwd, stdout);
+        }
     };
     match result {
         Ok((code, output)) => {
@@ -309,6 +389,35 @@ where
         }
         Err(error) => report_error(&error, &cwd, json, stderr),
     }
+}
+
+fn user_prompt_submit_answer(response: UserPromptSubmitResponse) -> Option<serde_json::Value> {
+    response.additional_context.map(|context| {
+        serde_json::json!({
+            "hookSpecificOutput": {
+                "hookEventName": "UserPromptSubmit",
+                "additionalContext": context,
+            }
+        })
+    })
+}
+
+// Claude Code gives the meaning of its own to the other exit codes: a failure of
+// the hook is a message to the user.
+fn answer_hook(
+    answer: Result<Option<serde_json::Value>, Error>,
+    cwd: &str,
+    stdout: &mut dyn Write,
+) -> i32 {
+    let answer = answer.unwrap_or_else(|error| {
+        let text = render_error(&error, cwd);
+        let text = text.strip_prefix("error: ").unwrap_or(&text).trim_end();
+        Some(serde_json::json!({ "systemMessage": format!("excuse: {text}") }))
+    });
+    if let Some(answer) = answer {
+        let _ = writeln!(stdout, "{answer}");
+    }
+    OK
 }
 
 struct CommandOutput<'a, 'w> {

@@ -83,7 +83,8 @@ fn error_path(error: &Error) -> Option<&str> {
         | Error::CurrentDirUnavailable
         | Error::InvalidArguments { .. }
         | Error::CoverageCommandNotConfigured
-        | Error::CoverageCommandFailed { .. } => None,
+        | Error::CoverageCommandFailed { .. }
+        | Error::HookInputInvalid { .. } => None,
     }
 }
 

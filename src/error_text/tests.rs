@@ -1225,4 +1225,17 @@ mod hook_errors {
             "error: cannot use the state of the hook at ../../../tmp/excuse-1000/claude-code/abc/mailbox\n  caused by: permission denied\n"
         );
     }
+
+    #[test]
+    fn input_invalid_gives_its_cause() {
+        assert_eq!(
+            render_error(
+                &Error::HookInputInvalid {
+                    source: crate::claude_code_hook::HookInputError::InvalidSessionId,
+                },
+                CWD
+            ),
+            "error: invalid input from Claude Code\n  caused by: session_id must be 1 to 128 ASCII letters, digits, - or _\n"
+        );
+    }
 }

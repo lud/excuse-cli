@@ -855,6 +855,73 @@ mod hook_errors {
         );
     }
 
+    fn input_invalid() -> Error {
+        Error::HookInputInvalid {
+            source: crate::claude_code_hook::HookInputError::NoSessionId,
+        }
+    }
+
+    #[test]
+    fn input_invalid_code() {
+        assert_eq!(input_invalid().code(), "hook_input_invalid");
+    }
+
+    #[test]
+    fn input_invalid_message_keeps_the_cause() {
+        assert_eq!(
+            input_invalid().to_string(),
+            "invalid input from Claude Code"
+        );
+        assert_eq!(
+            input_invalid().source().expect("a source").to_string(),
+            "no session_id string"
+        );
+    }
+
+    #[test]
+    fn input_invalid_json_holds_the_cause() {
+        assert_eq!(
+            serde_json::to_value(input_invalid()).expect("encoding"),
+            json!({
+                "code": "hook_input_invalid",
+                "message": "invalid input from Claude Code",
+                "details": {"cause": "no session_id string"},
+            })
+        );
+    }
+
+    #[test]
+    fn input_invalid_causes() {
+        use crate::claude_code_hook::HookInputError;
+        let not_json = serde_json::from_str::<serde_json::Value>("{").expect_err("invalid JSON");
+        let not_json_text = not_json.to_string();
+        for (cause, text) in [
+            (
+                HookInputError::Unreadable(io_error()),
+                "cannot read the input: permission denied".to_string(),
+            ),
+            (
+                HookInputError::NotJson(not_json),
+                format!("not JSON: {not_json_text}"),
+            ),
+            (
+                HookInputError::NoSessionId,
+                "no session_id string".to_string(),
+            ),
+            (
+                HookInputError::InvalidSessionId,
+                "session_id must be 1 to 128 ASCII letters, digits, - or _".to_string(),
+            ),
+        ] {
+            let error = Error::HookInputInvalid { source: cause };
+            assert_eq!(error.source().expect("a source").to_string(), text);
+            assert_eq!(
+                serde_json::to_value(&error).expect("encoding")["details"],
+                json!({"cause": text})
+            );
+        }
+    }
+
     #[test]
     fn json() {
         assert_eq!(

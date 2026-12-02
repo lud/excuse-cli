@@ -197,6 +197,43 @@ mod current_directory_that_is_not_utf8 {
     }
 
     #[test]
+    fn the_claude_code_hook_answers_a_system_message() {
+        use std::io::Write;
+        use std::process::Stdio;
+
+        let tmp = tempfile::tempdir().expect("creating the temporary directory");
+        let Some(cwd) = odd_directory(&tmp) else {
+            return;
+        };
+        let mut child = Command::new(env!("CARGO_BIN_EXE_excuse"))
+            .args(["hook", "claude-code", "user-prompt-submit"])
+            .current_dir(&cwd)
+            .env("TMPDIR", tmp.path())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("running excuse");
+        child
+            .stdin
+            .take()
+            .expect("the stdin of the hook")
+            .write_all(br#"{"session_id":"abc"}"#)
+            .expect("writing the input");
+        let output = child.wait_with_output().expect("waiting for excuse");
+        assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+        assert_eq!(stderr(&output), "");
+        let answer: serde_json::Value =
+            serde_json::from_str(&stdout(&output)).expect("a JSON answer");
+        assert_eq!(
+            answer,
+            serde_json::json!({
+                "systemMessage": "excuse: cannot use the current directory: it is unavailable or not valid UTF-8"
+            })
+        );
+    }
+
+    #[test]
     fn argument_errors_are_reported_first() {
         let tmp = tempfile::tempdir().expect("creating the temporary directory");
         let Some(cwd) = odd_directory(&tmp) else {
@@ -281,4 +318,107 @@ fn refused_rm_exits_with_2() {
         "error: cannot remove from the excuse file ../test-excuses.txt: the request has 1 problem\n\
          \x20 a.ex:1: no entry at this range\n"
     );
+}
+
+mod claude_code_hook {
+    use std::io::Write;
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    use std::process::Stdio;
+
+    use super::*;
+
+    // The process takes the temporary directory from `TMPDIR`, and its uid from
+    // the system: the test user owns the directories it creates.
+    fn hook(cwd: &Path, temp: &Path, input: &str) -> Output {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_excuse"))
+            .args(["hook", "claude-code", "user-prompt-submit"])
+            .current_dir(cwd)
+            .env("TMPDIR", temp)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("running excuse");
+        child
+            .stdin
+            .take()
+            .expect("the stdin of the hook")
+            .write_all(input.as_bytes())
+            .expect("writing the input");
+        child.wait_with_output().expect("waiting for excuse")
+    }
+
+    #[test]
+    fn delivers_the_pending_messages_of_the_session() {
+        let tmp = tempfile::tempdir().expect("creating the temporary directory");
+        let temp = tmp.path().join("temp");
+        let cwd = tmp.path().join("proj");
+        fs::create_dir_all(&cwd).expect("creating the project");
+        let uid = fs::metadata(tmp.path())
+            .expect("reading the test directory")
+            .uid();
+        let root = temp.join(format!("excuse-{uid}"));
+        let session = root.join("claude-code/abc");
+        fs::create_dir_all(&session).expect("creating the session directory");
+        fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).expect("setting the mode");
+        excuse_cli::mailbox::post(
+            session.join("mailbox").to_str().expect("a UTF-8 path"),
+            "hello",
+        )
+        .expect("posting a message");
+
+        let output = hook(&cwd, &temp, r#"{"session_id":"abc"}"#);
+        assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+        assert_eq!(stderr(&output), "");
+        let answer: serde_json::Value =
+            serde_json::from_str(&stdout(&output)).expect("a JSON answer");
+        assert_eq!(
+            answer,
+            serde_json::json!({
+                "hookSpecificOutput": {
+                    "hookEventName": "UserPromptSubmit",
+                    "additionalContext": "hello",
+                }
+            })
+        );
+    }
+
+    #[test]
+    fn creates_the_user_directory_in_tmpdir_and_answers_nothing_without_messages() {
+        let tmp = tempfile::tempdir().expect("creating the temporary directory");
+        let temp = tmp.path().join("temp");
+        fs::create_dir_all(&temp).expect("creating the temporary directory");
+        let uid = fs::metadata(tmp.path())
+            .expect("reading the test directory")
+            .uid();
+
+        let output = hook(tmp.path(), &temp, r#"{"session_id":"abc"}"#);
+        assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+        assert_eq!(stdout(&output), "");
+        assert_eq!(stderr(&output), "");
+        let root = temp.join(format!("excuse-{uid}"));
+        assert_eq!(
+            fs::symlink_metadata(&root)
+                .expect("the user directory")
+                .mode()
+                & 0o777,
+            0o700
+        );
+        assert!(root.join("claude-code/abc").is_dir());
+    }
+
+    #[test]
+    fn invalid_input_exits_with_0_and_a_system_message() {
+        let tmp = tempfile::tempdir().expect("creating the temporary directory");
+        let output = hook(tmp.path(), tmp.path(), "not json");
+        assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+        assert_eq!(stderr(&output), "");
+        let answer: serde_json::Value =
+            serde_json::from_str(&stdout(&output)).expect("a JSON answer");
+        let message = answer["systemMessage"].as_str().expect("a system message");
+        assert!(
+            message.starts_with("excuse: invalid input from Claude Code\n  caused by: not JSON: "),
+            "{message}"
+        );
+    }
 }
