@@ -449,7 +449,15 @@ mod claude_code_hook {
         git(&cwd, &["commit", "--quiet", "-m", "initial"]);
 
         let mut child = Command::new(env!("CARGO_BIN_EXE_excuse"))
-            .args(["hook", "claude-code", "stop"])
+            .args([
+                "hook",
+                "claude-code",
+                "check",
+                "--max-blocks",
+                "5",
+                "--on-unchanged",
+                "release",
+            ])
             .current_dir(&cwd)
             .env("TMPDIR", &temp)
             .stdin(Stdio::piped())
@@ -461,7 +469,7 @@ mod claude_code_hook {
             .stdin
             .take()
             .expect("the stdin of the hook")
-            .write_all(br#"{"session_id":"abc","stop_hook_active":false}"#)
+            .write_all(br#"{"session_id":"abc","hook_event_name":"Stop","stop_hook_active":false}"#)
             .expect("writing the input");
         let output = child.wait_with_output().expect("waiting for excuse");
         assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
@@ -472,7 +480,7 @@ mod claude_code_hook {
         let reason = answer["reason"].as_str().expect("a reason");
         assert!(reason.contains("lib/a.ex:2-3"), "{reason}");
         assert!(
-            reason.contains("\nYou were sent back 1 of 5 times in this turn,"),
+            reason.contains("\nYou were sent back 1 of 5 times,"),
             "{reason}"
         );
     }

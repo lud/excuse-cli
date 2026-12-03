@@ -10,8 +10,9 @@ use crate::add_text::render_add;
 use crate::check::{CheckOptions, check};
 use crate::check_text::render_check;
 use crate::claude_code_hook::{
-    MAX_BLOCKS, StopOptions, StopOutcome, StopResponse, UserPromptSubmitOptions,
-    UserPromptSubmitResponse, stop, user_prompt_submit,
+    CheckHookAnswer, CheckHookOptions, HookEvent, MaxBlocks, OnError, OnUnchanged,
+    UserPromptSubmitOptions, UserPromptSubmitResponse, check_hook, system_message,
+    user_prompt_submit,
 };
 use crate::coverage_format::CoverageFormat;
 use crate::error::Error;
@@ -25,9 +26,6 @@ use crate::relocate::{RelocateOptions, relocate};
 use crate::relocate_text::render_relocate;
 use crate::rm::{RmOptions, rm};
 use crate::rm_text::render_rm;
-
-const PROBLEMS_LEFT_MESSAGE: &str = "excuse: coverage problems remain after sending the agent back 5 times in this turn; run excuse check to see them";
-const PROBLEMS_INTRO: &str = "excuse check found problems in the coverage of the code. Test or remove the uncovered code and fix the entries; excuse only what no test can reach.";
 
 #[derive(Parser)]
 #[command(
@@ -151,19 +149,65 @@ enum Command {
 enum HookAgent {
     #[command(about = "Answer a hook of Claude Code, reading its input on stdin")]
     ClaudeCode {
-        #[arg(
-            value_enum,
-            value_name = "EVENT",
-            help = "Event the hook is configured on"
-        )]
-        event: ClaudeCodeEvent,
+        #[command(subcommand)]
+        command: ClaudeCodeCommand,
     },
 }
 
-#[derive(Clone, Copy, ValueEnum)]
-enum ClaudeCodeEvent {
-    Stop,
+#[derive(Subcommand)]
+enum ClaudeCodeCommand {
+    #[command(
+        about = "Run the check when the agent hands over its work, and send it back with what it finds"
+    )]
+    Check {
+        #[arg(
+            long,
+            value_name = "N",
+            default_value = "20",
+            value_parser = parse_max_blocks,
+            allow_hyphen_values = true,
+            help = "Times the agent can be sent back before it is let go: a number, or infinity"
+        )]
+        max_blocks: MaxBlocks,
+        #[arg(
+            long,
+            value_enum,
+            default_value = "repeat",
+            help = "What a working tree unchanged since the last check gets"
+        )]
+        on_unchanged: OnUnchangedArg,
+        #[arg(
+            long,
+            value_enum,
+            default_value = "block",
+            help = "What an error that keeps the check from running gets"
+        )]
+        on_error: OnErrorArg,
+    },
+    #[command(about = "Give the agent the messages left for it")]
     UserPromptSubmit,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum OnUnchangedArg {
+    Repeat,
+    Release,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum OnErrorArg {
+    Block,
+    Release,
+}
+
+fn parse_max_blocks(value: &str) -> Result<MaxBlocks, String> {
+    if value == "infinity" {
+        return Ok(MaxBlocks::Infinity);
+    }
+    value
+        .parse()
+        .map(MaxBlocks::Limit)
+        .map_err(|_| "expected a number or infinity".to_string())
 }
 
 fn coverage_format_help() -> String {
@@ -372,26 +416,39 @@ where
             })
         }
         Command::Hook {
-            agent: HookAgent::ClaudeCode { event },
+            agent: HookAgent::ClaudeCode { command },
         } => {
             // SAFETY: getuid has no precondition and cannot fail.
             let uid = unsafe { libc::getuid() };
-            let answer = match event {
-                ClaudeCodeEvent::Stop => {
-                    let options = StopOptions {
+            let answer = match command {
+                ClaudeCodeCommand::Check {
+                    max_blocks,
+                    on_unchanged,
+                    on_error,
+                } => {
+                    let options = CheckHookOptions {
                         cwd: cwd.clone(),
                         exfile: cli.exfile,
                         temp_dir: temp_dir.to_string(),
                         uid,
                         git: "git".to_string(),
+                        max_blocks,
+                        on_unchanged: match on_unchanged {
+                            OnUnchangedArg::Repeat => OnUnchanged::Repeat,
+                            OnUnchangedArg::Release => OnUnchanged::Release,
+                        },
+                        on_error: match on_error {
+                            OnErrorArg::Block => OnError::Block,
+                            OnErrorArg::Release => OnError::Release,
+                        },
                     };
                     // `--format` is ignored by hooks, so the warnings are always written.
                     let mut warn = |warning| {
                         let _ = writeln!(shared_stderr.borrow_mut(), "warning: {warning}");
                     };
-                    stop(&options, stdin, &mut warn).map(|response| stop_answer(response, &cwd))
+                    Ok(check_hook_answer(check_hook(&options, stdin, &mut warn)))
                 }
-                ClaudeCodeEvent::UserPromptSubmit => {
+                ClaudeCodeCommand::UserPromptSubmit => {
                     let options = UserPromptSubmitOptions {
                         temp_dir: temp_dir.to_string(),
                         uid,
@@ -422,54 +479,20 @@ fn user_prompt_submit_answer(response: UserPromptSubmitResponse) -> Option<serde
     })
 }
 
-fn stop_answer(response: StopResponse, cwd: &str) -> Option<serde_json::Value> {
-    let mut answer = serde_json::Map::new();
-    let mut messages = Vec::new();
-    match response.outcome {
-        StopOutcome::Skipped | StopOutcome::Ok => {}
-        StopOutcome::ProblemsFound {
-            response,
-            sent_back,
-        } => {
-            let reason = format!(
-                "{PROBLEMS_INTRO}\n{}\n\n{}",
-                sent_back_line(sent_back),
-                render_check(&response).trim_end()
-            );
-            answer.insert("decision".to_string(), "block".into());
-            answer.insert("reason".to_string(), reason.into());
+fn check_hook_answer(answer: CheckHookAnswer) -> Option<serde_json::Value> {
+    let mut document = serde_json::Map::new();
+    if let Some(send_back) = answer.send_back {
+        match send_back.event {
+            HookEvent::Stop => {
+                document.insert("decision".to_string(), "block".into());
+                document.insert("reason".to_string(), send_back.reason.into());
+            }
         }
-        StopOutcome::ProblemsLeft(_) => messages.push(PROBLEMS_LEFT_MESSAGE.to_string()),
-        StopOutcome::CannotRun(error) => messages.push(system_message(&error, cwd)),
     }
-    messages.extend(
-        response
-            .failures
-            .iter()
-            .map(|failure| system_message(failure, cwd)),
-    );
-    if !messages.is_empty() {
-        answer.insert("systemMessage".to_string(), messages.join("\n\n").into());
+    if let Some(message) = answer.system_message {
+        document.insert("systemMessage".to_string(), message.into());
     }
-    (!answer.is_empty()).then(|| answer.into())
-}
-
-fn sent_back_line(sent_back: u32) -> String {
-    let left = MAX_BLOCKS.saturating_sub(sent_back);
-    let times_left = match left {
-        0 => "this is the last time".to_string(),
-        1 => "at most 1 more time".to_string(),
-        _ => format!("at most {left} more times"),
-    };
-    format!(
-        "You were sent back {sent_back} of {MAX_BLOCKS} times in this turn, {times_left}. If you cannot fix the problems, explain why and end your turn without changing files."
-    )
-}
-
-fn system_message(error: &Error, cwd: &str) -> String {
-    let text = render_error(error, cwd);
-    let text = text.strip_prefix("error: ").unwrap_or(&text).trim_end();
-    format!("excuse: {text}")
+    (!document.is_empty()).then(|| document.into())
 }
 
 // Claude Code gives the meaning of its own to the other exit codes: a failure of
