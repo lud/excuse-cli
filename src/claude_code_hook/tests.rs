@@ -711,6 +711,7 @@ mod check_command {
                 max_blocks: MaxBlocks::Limit(5),
                 on_unchanged: OnUnchanged::Release,
                 on_error: OnError::Release,
+                tool: None,
             };
             Project { tmp, uid, options }
         }
@@ -1725,23 +1726,27 @@ mod check_command {
         }
 
         #[test]
-        fn invalid_input_lets_the_agent_go() {
+        fn invalid_input_lets_the_agent_go_and_is_posted_when_the_session_is_known() {
             let project = blocking(COVERAGE);
-            for (input, cause) in [
-                (r#"{"session_id":"abc"}"#, "no hook_event_name string"),
-                (
-                    r#"{"session_id":"a b","hook_event_name":"Stop"}"#,
-                    "session_id must be 1 to 128 ASCII letters, digits, - or _",
-                ),
-            ] {
-                assert_eq!(
-                    project.hook(input),
-                    told(format!(
-                        "excuse: invalid input from Claude Code\n  caused by: {cause}"
-                    )),
-                    "{input}"
-                );
-            }
+            assert_eq!(
+                project.hook(r#"{"session_id":"abc"}"#),
+                told(
+                    "excuse: invalid input from Claude Code\n  caused by: no hook_event_name string"
+                )
+            );
+            assert_eq!(
+                project.messages(),
+                [format!(
+                    "{ERROR_INTRO}\n\nerror: invalid input from Claude Code\n  caused by: no hook_event_name string"
+                )]
+            );
+            assert_eq!(
+                project.hook(r#"{"session_id":"a b","hook_event_name":"Stop"}"#),
+                told(
+                    "excuse: invalid input from Claude Code\n  caused by: session_id must be 1 to 128 ASCII letters, digits, - or _"
+                )
+            );
+            assert_eq!(project.messages(), Vec::<String>::new());
             assert_eq!(project.runs(), 0);
         }
     }
@@ -1946,10 +1951,29 @@ mod check_command {
         }
 
         #[test]
-        fn invalid_input_creates_nothing() {
+        fn input_without_a_valid_session_creates_nothing() {
             let project = Project::in_repo(COVERAGE, "");
-            project.hook(r#"{"session_id":"abc"}"#);
-            assert!(!fs::exists(project.root()).expect("looking"));
+            for input in [
+                r#"{"hook_event_name":"Stop"}"#,
+                r#"{"session_id":"..","hook_event_name":"Stop"}"#,
+                "not json",
+            ] {
+                project.hook(input);
+                assert!(!fs::exists(project.root()).expect("looking"), "{input}");
+            }
+        }
+
+        #[test]
+        fn an_invalid_agent_id_is_posted_to_the_session_mailbox() {
+            let project = Project::in_repo(COVERAGE, "");
+            project.hook(r#"{"session_id":"abc","agent_id":"a/b","hook_event_name":"Stop"}"#);
+            assert_eq!(
+                project.messages(),
+                [format!(
+                    "{ERROR_INTRO}\n\nerror: invalid input from Claude Code\n  caused by: agent_id must be 1 to 128 ASCII letters, digits, - or _"
+                )]
+            );
+            assert!(!fs::exists(format!("{}/agents", project.session("abc"))).expect("looking"));
         }
     }
 
@@ -2149,6 +2173,258 @@ mod check_command {
                 "{message}"
             );
             assert!(!fs::exists(project.record_file()).expect("looking"));
+        }
+
+        #[test]
+        fn the_git_failure_is_also_posted() {
+            let project = Project::in_repo(&format!("rm -rf .git && mkdir .git; {COVERAGE}"), "");
+            project.stop();
+            let messages = project.messages();
+            assert_eq!(messages.len(), 1, "{messages:?}");
+            assert!(
+                messages[0].starts_with(&format!(
+                    "{ERROR_INTRO}\n\nerror: git cannot read the working tree\n  caused by: git "
+                )),
+                "{messages:?}"
+            );
+        }
+    }
+
+    mod pre_tool_use {
+        use super::*;
+
+        const HANDBACK: &str = "SubagentHandback";
+
+        fn tool_input(tool: &str, agent: Option<&str>) -> String {
+            let agent = agent
+                .map(|agent| format!(r#""agent_id":"{agent}","agent_type":"implementer","#))
+                .unwrap_or_default();
+            format!(
+                r#"{{"session_id":"abc",{agent}"hook_event_name":"PreToolUse","tool_name":"{tool}","tool_input":{{"message":"FINISHED"}}}}"#
+            )
+        }
+
+        fn gate(command: &str, entries: &str) -> Project {
+            let mut project = Project::in_repo(command, entries);
+            project.options.tool = Some(HANDBACK.to_string());
+            project
+        }
+
+        fn denied(reason: String) -> CheckHookAnswer {
+            CheckHookAnswer {
+                send_back: Some(SendBack {
+                    event: HookEvent::PreToolUse,
+                    reason,
+                }),
+                system_message: None,
+            }
+        }
+
+        fn handback(project: &Project) -> CheckHookAnswer {
+            project.hook(&tool_input(HANDBACK, Some("a1")))
+        }
+
+        fn agent_blocks(project: &Project) -> String {
+            fs::read_to_string(format!("{}/blocks", project.agent_dir("a1")))
+                .expect("reading the count of blocks")
+        }
+
+        fn set_agent_blocks(project: &Project, content: &str) {
+            project.prepare_session();
+            fs::create_dir_all(project.agent_dir("a1")).expect("creating the agent directory");
+            fs::write(format!("{}/blocks", project.agent_dir("a1")), content)
+                .expect("writing the count of blocks");
+        }
+
+        fn invalid(cause: &str) -> CheckHookAnswer {
+            told(format!(
+                "excuse: invalid input from Claude Code\n  caused by: {cause}"
+            ))
+        }
+
+        fn invalid_message(cause: &str) -> String {
+            format!("{ERROR_INTRO}\n\nerror: invalid input from Claude Code\n  caused by: {cause}")
+        }
+
+        #[test]
+        fn problems_deny_the_call() {
+            let project = gate(COVERAGE, "");
+            assert_eq!(
+                handback(&project),
+                denied(project.problems_reason(&format!("{} {WAY_OUT_RELEASE}", count_line(1, 5))))
+            );
+            assert_eq!(project.runs(), 1);
+        }
+
+        #[test]
+        fn a_check_without_problems_lets_the_call_through() {
+            let project = gate(COVERAGE, &format!("lib/a.ex:2-3 {A_B} a reason\n"));
+            assert_eq!(handback(&project), no_answer());
+            assert_eq!(project.runs(), 1);
+        }
+
+        #[test]
+        fn an_error_denies_the_call_under_block() {
+            let project = gate(FAILING, "").on_error(OnError::Block);
+            assert_eq!(
+                handback(&project),
+                denied(format!("{ERROR_INTRO}\n{}\n\n{FAILED_3}", count_line(1, 5)))
+            );
+        }
+
+        #[test]
+        fn an_unchanged_tree_is_denied_again_without_running_the_check() {
+            let project = gate(FAILING, "")
+                .on_error(OnError::Block)
+                .on_unchanged(OnUnchanged::Repeat);
+            handback(&project);
+            assert_eq!(
+                handback(&project),
+                denied(format!(
+                    "{ERROR_INTRO}\n{REPEATED_ERROR}\n{}\n\n{FAILED_3}",
+                    count_line(2, 5)
+                ))
+            );
+            assert_eq!(project.runs(), 1);
+        }
+
+        #[test]
+        fn stop_hook_active_is_not_read() {
+            let project = gate(COVERAGE, "");
+            set_agent_blocks(&project, "3");
+            let input = format!(
+                r#"{{"session_id":"abc","agent_id":"a1","hook_event_name":"PreToolUse","tool_name":"{HANDBACK}","stop_hook_active":false}}"#
+            );
+            assert_eq!(
+                reason_of(&project.hook(&input)),
+                project.problems_reason(&format!("{} {WAY_OUT_RELEASE}", count_line(4, 5)))
+            );
+            assert_eq!(agent_blocks(&project), "4");
+        }
+
+        #[test]
+        fn only_a_passing_check_resets_the_count() {
+            let project = gate(COVERAGE, &format!("lib/a.ex:2-3 {A_B} a reason\n"));
+            set_agent_blocks(&project, "3");
+            assert_eq!(handback(&project), no_answer());
+            assert_eq!(agent_blocks(&project), "0");
+        }
+
+        #[test]
+        fn at_the_limit_the_call_goes_through_and_the_main_agent_is_told() {
+            let project = gate(COVERAGE, "").max_blocks(MaxBlocks::Limit(1));
+            handback(&project);
+            project.change_tree();
+            assert_eq!(handback(&project), told(left_system_message(1)));
+            assert_eq!(
+                project.messages(),
+                [left_message(1, &project.check_text(&project.cwd()))]
+            );
+            assert_eq!(agent_blocks(&project), "1");
+        }
+
+        #[test]
+        fn a_subagent_denied_leaves_the_mailbox() {
+            let project = gate(COVERAGE, "");
+            project.post("news");
+            assert_eq!(
+                reason_of(&handback(&project)),
+                project.problems_reason(&format!("{} {WAY_OUT_RELEASE}", count_line(1, 5)))
+            );
+            assert_eq!(project.messages(), ["news"]);
+        }
+
+        #[test]
+        fn the_main_agent_denied_gets_the_mailbox() {
+            let project = gate(COVERAGE, "");
+            project.post("news");
+            assert_eq!(
+                project.hook(&tool_input(HANDBACK, None)),
+                denied(format!(
+                    "{}\n\nnews",
+                    project.problems_reason(&format!("{} {WAY_OUT_RELEASE}", count_line(1, 5)))
+                ))
+            );
+            assert_eq!(project.messages(), Vec::<String>::new());
+        }
+
+        #[test]
+        fn another_tool_gets_no_answer_runs_nothing_and_keeps_the_state() {
+            let project = gate(COVERAGE, "");
+            set_agent_blocks(&project, "3");
+            for tool in ["Bash", "subagenthandback", "SubagentHandback ", ""] {
+                assert_eq!(
+                    project.hook(&tool_input(tool, Some("a1"))),
+                    no_answer(),
+                    "{tool:?}"
+                );
+            }
+            assert_eq!(project.runs(), 0);
+            assert_eq!(agent_blocks(&project), "3");
+            assert!(
+                !fs::exists(format!("{}/tree-state", project.agent_dir("a1"))).expect("looking")
+            );
+            assert_eq!(project.messages(), Vec::<String>::new());
+        }
+
+        #[test]
+        fn without_the_option_every_tool_is_checked() {
+            let project = Project::in_repo(COVERAGE, "");
+            assert!(
+                project
+                    .hook(&tool_input("Bash", Some("a1")))
+                    .send_back
+                    .is_some()
+            );
+            let input = r#"{"session_id":"abc","agent_id":"a2","hook_event_name":"PreToolUse"}"#;
+            assert!(project.hook(input).send_back.is_some());
+            assert_eq!(project.runs(), 2);
+        }
+
+        #[test]
+        fn the_option_needs_a_tool_name_string() {
+            let project = gate(COVERAGE, "").on_error(OnError::Block);
+            for tool in ["", r#","tool_name":5"#, r#","tool_name":null"#] {
+                let input = format!(
+                    r#"{{"session_id":"abc","agent_id":"a1","hook_event_name":"PreToolUse"{tool}}}"#
+                );
+                assert_eq!(
+                    project.hook(&input),
+                    invalid("no tool_name string"),
+                    "{input}"
+                );
+                assert_eq!(
+                    project.messages(),
+                    [invalid_message("no tool_name string")],
+                    "{input}"
+                );
+            }
+            assert_eq!(project.runs(), 0);
+        }
+
+        #[test]
+        fn the_option_on_a_stop_input_never_sends_the_agent_back() {
+            let project = gate(COVERAGE, "").on_error(OnError::Block);
+            for _ in 0..2 {
+                assert_eq!(
+                    project.hook(&stop_input("abc", true)),
+                    invalid("no tool_name string")
+                );
+                assert_eq!(project.messages(), [invalid_message("no tool_name string")]);
+            }
+            assert_eq!(project.runs(), 0);
+        }
+
+        #[test]
+        fn outside_a_repository_the_call_goes_through() {
+            let tmp = TestDir::new();
+            tmp.file("proj/lib/a.ex", SOURCE);
+            tmp.file("proj/lcov.src", REPORT);
+            tmp.file("proj/test-excuses.txt", excuse_file(COVERAGE, ""));
+            let mut project = Project::around(tmp).on_error(OnError::Block);
+            project.options.tool = Some(HANDBACK.to_string());
+            assert_eq!(handback(&project), no_answer());
+            assert_eq!(project.runs(), 0);
         }
     }
 }

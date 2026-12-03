@@ -793,6 +793,14 @@ mod help_and_version {
         assert_eq!(possible(on_unchanged), ["repeat", "release"]);
         assert_eq!(defaults(on_unchanged), ["repeat"]);
 
+        let tool = argument(check, "tool");
+        assert_eq!(
+            help_of(tool).as_deref(),
+            Some("Only check before a call of this tool, for a PreToolUse hook")
+        );
+        assert_eq!(value_names_of(tool), Some(vec!["NAME".to_string()]));
+        assert_eq!(defaults(tool), Vec::<String>::new());
+
         let on_error = argument(check, "on_error");
         assert_eq!(
             help_of(on_error).as_deref(),
@@ -4187,6 +4195,84 @@ mod hook_check {
         let output = setup.run(&["hook", "claude-code", "stop"]);
         assert_eq!(output.code, CANNOT_RUN, "{output:?}");
         assert_eq!(output.stdout, "");
+    }
+
+    const HANDBACK_INPUT: &str = r#"{"session_id":"abc","agent_id":"a1","hook_event_name":"PreToolUse","tool_name":"SubagentHandback","tool_input":{"message":"FINISHED"}}"#;
+
+    fn gate_args() -> Vec<&'static str> {
+        let mut args = CHECK.to_vec();
+        args.extend_from_slice(&["--tool", "SubagentHandback"]);
+        args
+    }
+
+    #[test]
+    fn a_tool_call_is_denied_in_the_format_of_pre_tool_use() {
+        let setup = Setup::repo(&excuse_file(COVERAGE, ""));
+        let output = setup.run_input(&gate_args(), HANDBACK_INPUT);
+        assert_eq!(
+            answer(&output),
+            json!({
+                "hookSpecificOutput": {
+                    "hookEventName": "PreToolUse",
+                    "permissionDecision": "deny",
+                    "permissionDecisionReason": problems_reason(
+                        &setup.cwd(),
+                        &format!("You were sent back 1 of 20 times, at most 19 more times. {WAY_OUT_REPEAT}")
+                    ),
+                }
+            })
+        );
+        assert_eq!(output.stderr, "");
+    }
+
+    #[test]
+    fn a_denied_call_and_a_system_message_are_one_answer() {
+        let setup = Setup::repo(&excuse_file(
+            &format!("rm -rf .git && mkdir .git; {COVERAGE}"),
+            "",
+        ));
+        let value = answer(&setup.run_input(&gate_args(), HANDBACK_INPUT));
+        assert_eq!(value["hookSpecificOutput"]["permissionDecision"], "deny");
+        let message = value["systemMessage"].as_str().expect("a system message");
+        assert!(
+            message.starts_with("excuse: git cannot read the working tree"),
+            "{message}"
+        );
+        assert_eq!(value.as_object().expect("an object").len(), 2, "{value}");
+    }
+
+    #[test]
+    fn a_passing_check_lets_the_call_through() {
+        let setup = Setup::repo(&excuse_file(
+            COVERAGE,
+            &format!("lib/a.ex:2-3 {A_B} a reason\n"),
+        ));
+        assert_no_answer(&setup.run_input(&gate_args(), HANDBACK_INPUT));
+    }
+
+    #[test]
+    fn another_tool_gets_no_answer() {
+        let setup = Setup::repo(&excuse_file(COVERAGE, ""));
+        let mut args = CHECK.to_vec();
+        args.extend_from_slice(&["--tool", "Bash"]);
+        assert_no_answer(&setup.run_input(&args, HANDBACK_INPUT));
+    }
+
+    #[test]
+    fn the_tool_on_a_stop_input_is_a_system_message() {
+        let setup = Setup::repo(&excuse_file(COVERAGE, ""));
+        assert_eq!(
+            answer(&setup.run_input(&gate_args(), STOP_INPUT)),
+            json!({"systemMessage": "excuse: invalid input from Claude Code\n  caused by: no tool_name string"})
+        );
+    }
+
+    #[test]
+    fn the_tool_is_given_once() {
+        let setup = Setup::repo(&excuse_file(COVERAGE, ""));
+        let mut args = gate_args();
+        args.extend_from_slice(&["--tool", "Bash"]);
+        assert_argument_error(&setup.run_input(&args, HANDBACK_INPUT), "--tool");
     }
 
     #[test]

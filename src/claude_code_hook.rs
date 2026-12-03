@@ -41,6 +41,8 @@ pub enum HookInputError {
     UnsupportedEvent,
     #[error("agent_id must be 1 to 128 ASCII letters, digits, - or _")]
     InvalidAgentId,
+    #[error("no tool_name string")]
+    NoToolName,
 }
 
 struct CheckInput {
@@ -53,12 +55,6 @@ struct CheckInput {
 pub fn read_session_id(input: &mut dyn Read) -> Result<String, Error> {
     read_document(input)
         .and_then(|document| session_id_of(&document))
-        .map_err(invalid_input)
-}
-
-fn read_check_input(input: &mut dyn Read) -> Result<CheckInput, Error> {
-    read_document(input)
-        .and_then(|document| parse_check_input(&document))
         .map_err(invalid_input)
 }
 
@@ -90,7 +86,11 @@ fn is_path_segment(id: &str) -> bool {
     (1..=128).contains(&id.len()) && id.bytes().all(allowed)
 }
 
-fn parse_check_input(document: &serde_json::Value) -> Result<CheckInput, HookInputError> {
+// `None`: the input is a call of another tool than `tool`.
+fn parse_check_input(
+    document: &serde_json::Value,
+    tool: Option<&str>,
+) -> Result<Option<CheckInput>, HookInputError> {
     let session_id = session_id_of(document)?;
     let agent_id = match document.get("agent_id") {
         None => None,
@@ -107,16 +107,26 @@ fn parse_check_input(document: &serde_json::Value) -> Result<CheckInput, HookInp
         .and_then(serde_json::Value::as_str)
     {
         Some("Stop") => HookEvent::Stop,
+        Some("PreToolUse") => HookEvent::PreToolUse,
         Some(_) => return Err(HookInputError::UnsupportedEvent),
         None => return Err(HookInputError::NoEventName),
     };
+    if let Some(tool) = tool {
+        let name = document
+            .get("tool_name")
+            .and_then(serde_json::Value::as_str)
+            .ok_or(HookInputError::NoToolName)?;
+        if name != tool {
+            return Ok(None);
+        }
+    }
     let stop_hook_active = document.get("stop_hook_active") == Some(&serde_json::Value::Bool(true));
-    Ok(CheckInput {
+    Ok(Some(CheckInput {
         session_id,
         agent_id,
         event,
         stop_hook_active,
-    })
+    }))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -179,11 +189,13 @@ pub struct CheckHookOptions {
     pub max_blocks: MaxBlocks,
     pub on_unchanged: OnUnchanged,
     pub on_error: OnError,
+    pub tool: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HookEvent {
     Stop,
+    PreToolUse,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -228,6 +240,33 @@ impl CheckHookAnswer {
     fn tell(&mut self, failure: &Error, cwd: &str) {
         self.add_message(system_message(failure, cwd));
     }
+
+    fn post(&mut self, session: &str, message: &str, cwd: &str) {
+        if let Err(failure) = mailbox::post(&format!("{session}/mailbox"), message) {
+            self.tell(&failure, cwd);
+        }
+    }
+
+    fn refuse_input(
+        &mut self,
+        source: HookInputError,
+        document: Option<&serde_json::Value>,
+        options: &CheckHookOptions,
+    ) {
+        let error = invalid_input(source);
+        self.tell(&error, &options.cwd);
+        let Some(Ok(session_id)) = document.map(session_id_of) else {
+            return;
+        };
+        match session_dir(&options.temp_dir, options.uid, &session_id) {
+            Ok(session) => self.post(
+                &session,
+                &cannot_run_message(&error, &options.cwd, &[]),
+                &options.cwd,
+            ),
+            Err(failure) => self.tell(&failure, &options.cwd),
+        }
+    }
 }
 
 pub(crate) fn system_message(error: &Error, cwd: &str) -> String {
@@ -242,10 +281,18 @@ fn run_check_hook(
     warn: &mut dyn FnMut(Warning),
     answer: &mut CheckHookAnswer,
 ) -> Result<(), Error> {
-    let input = match read_check_input(input) {
-        Ok(input) => input,
-        Err(error) => {
-            answer.tell(&error, &options.cwd);
+    let document = match read_document(input) {
+        Ok(document) => document,
+        Err(source) => {
+            answer.refuse_input(source, None, options);
+            return Ok(());
+        }
+    };
+    let input = match parse_check_input(&document, options.tool.as_deref()) {
+        Ok(Some(input)) => input,
+        Ok(None) => return Ok(()),
+        Err(source) => {
+            answer.refuse_input(source, Some(&document), options);
             return Ok(());
         }
     };
@@ -415,6 +462,7 @@ impl Hook<'_> {
         }
         if let Err(failure) = tree_after {
             self.answer.tell(&failure, &self.options.cwd);
+            self.post(&cannot_run_message(&failure, &self.options.cwd, &[]));
         }
         Ok(())
     }
@@ -531,9 +579,7 @@ impl Hook<'_> {
     }
 
     fn post(&mut self, message: &str) {
-        if let Err(failure) = mailbox::post(&format!("{}/mailbox", self.session), message) {
-            self.answer.tell(&failure, &self.options.cwd);
-        }
+        self.answer.post(self.session, message, &self.options.cwd);
     }
 }
 

@@ -183,6 +183,12 @@ enum ClaudeCodeCommand {
             help = "What an error that keeps the check from running gets"
         )]
         on_error: OnErrorArg,
+        #[arg(
+            long,
+            value_name = "NAME",
+            help = "Only check before a call of this tool, for a PreToolUse hook"
+        )]
+        tool: Option<String>,
     },
     #[command(about = "Give the agent the messages left for it")]
     UserPromptSubmit,
@@ -425,6 +431,7 @@ where
                     max_blocks,
                     on_unchanged,
                     on_error,
+                    tool,
                 } => {
                     let options = CheckHookOptions {
                         cwd: cwd.clone(),
@@ -441,6 +448,7 @@ where
                             OnErrorArg::Block => OnError::Block,
                             OnErrorArg::Release => OnError::Release,
                         },
+                        tool,
                     };
                     // `--format` is ignored by hooks, so the warnings are always written.
                     let mut warn = |warning| {
@@ -486,6 +494,16 @@ fn check_hook_answer(answer: CheckHookAnswer) -> Option<serde_json::Value> {
             HookEvent::Stop => {
                 document.insert("decision".to_string(), "block".into());
                 document.insert("reason".to_string(), send_back.reason.into());
+            }
+            HookEvent::PreToolUse => {
+                document.insert(
+                    "hookSpecificOutput".to_string(),
+                    serde_json::json!({
+                        "hookEventName": "PreToolUse",
+                        "permissionDecision": "deny",
+                        "permissionDecisionReason": send_back.reason,
+                    }),
+                );
             }
         }
     }
