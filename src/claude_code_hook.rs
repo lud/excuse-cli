@@ -129,27 +129,6 @@ fn parse_check_input(
     }))
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct UserPromptSubmitOptions {
-    pub temp_dir: String,
-    pub uid: u32,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
-pub struct UserPromptSubmitResponse {
-    pub additional_context: Option<String>,
-}
-
-pub fn user_prompt_submit(
-    options: &UserPromptSubmitOptions,
-    input: &mut dyn Read,
-) -> Result<UserPromptSubmitResponse, Error> {
-    let session_id = read_session_id(input)?;
-    let dir = session_dir(&options.temp_dir, options.uid, &session_id)?;
-    let additional_context = take_messages(&dir)?;
-    Ok(UserPromptSubmitResponse { additional_context })
-}
-
 fn take_messages(session: &str) -> Result<Option<String>, Error> {
     let messages = mailbox::take(&format!("{session}/mailbox"))?;
     Ok((!messages.is_empty()).then(|| {
@@ -159,6 +138,24 @@ fn take_messages(session: &str) -> Result<Option<String>, Error> {
             .collect::<Vec<_>>()
             .join("\n\n")
     }))
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReceiveOptions {
+    pub temp_dir: String,
+    pub uid: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct ReceiveResponse {
+    pub additional_context: Option<String>,
+}
+
+pub fn receive(options: &ReceiveOptions, input: &mut dyn Read) -> Result<ReceiveResponse, Error> {
+    let session_id = read_session_id(input)?;
+    let dir = session_dir(&options.temp_dir, options.uid, &session_id)?;
+    let additional_context = take_messages(&dir)?;
+    Ok(ReceiveResponse { additional_context })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

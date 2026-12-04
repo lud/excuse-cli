@@ -736,7 +736,7 @@ mod help_and_version {
             .map(clap::Command::get_name)
             .filter(|name| *name != "help")
             .collect();
-        assert_eq!(names, ["check", "user-prompt-submit"]);
+        assert_eq!(names, ["check", "receive"]);
         assert_eq!(
             subcommand(claude_code, "check")
                 .get_about()
@@ -747,7 +747,7 @@ mod help_and_version {
             )
         );
         assert_eq!(
-            subcommand(claude_code, "user-prompt-submit")
+            subcommand(claude_code, "receive")
                 .get_about()
                 .map(ToString::to_string)
                 .as_deref(),
@@ -3613,13 +3613,13 @@ mod check_run_coverage {
     }
 }
 
-mod hook_user_prompt_submit {
+mod hook_receive {
     use super::*;
     use crate::mailbox;
     use std::fs;
     use std::os::unix::fs::{MetadataExt, PermissionsExt};
 
-    const EVENT: [&str; 3] = ["hook", "claude-code", "user-prompt-submit"];
+    const EVENT: [&str; 3] = ["hook", "claude-code", "receive"];
 
     struct FailingReader;
 
@@ -3824,11 +3824,11 @@ mod hook_user_prompt_submit {
         for args in [
             &["hook"][..],
             &["hook", "claude-code"][..],
-            &["hook", "claude-code", "user_prompt_submit"][..],
-            &["hook", "claude-code", "UserPromptSubmit"][..],
-            &["hook", "claude-code", "user-prompt-submit", "extra"][..],
-            &["hook", "claude_code", "user-prompt-submit"][..],
-            &["hook", "codex", "user-prompt-submit"][..],
+            &["hook", "claude-code", "user-prompt-submit"][..],
+            &["hook", "claude-code", "Receive"][..],
+            &["hook", "claude-code", "receive", "extra"][..],
+            &["hook", "claude_code", "receive"][..],
+            &["hook", "codex", "receive"][..],
         ] {
             let setup = Setup::new();
             let output = setup.run_reading(args, &mut FailingReader);
@@ -3842,9 +3842,9 @@ mod hook_user_prompt_submit {
     #[test]
     fn a_mistyped_event_is_named_in_the_message() {
         let setup = Setup::new();
-        let output = setup.run(&["hook", "claude-code", "user-prompt"], "{}");
+        let output = setup.run(&["hook", "claude-code", "recieve"], "{}");
         assert_eq!(output.code, CANNOT_RUN);
-        assert!(output.stderr.contains("user-prompt"), "{}", output.stderr);
+        assert!(output.stderr.contains("recieve"), "{}", output.stderr);
     }
 
     #[test]
@@ -3969,7 +3969,7 @@ mod hook_check {
         }
 
         fn next_turn_context(&self) -> String {
-            let next_turn = self.run(&["hook", "claude-code", "user-prompt-submit"]);
+            let next_turn = self.run(&["hook", "claude-code", "receive"]);
             answer(&next_turn)["hookSpecificOutput"]["additionalContext"]
                 .as_str()
                 .expect("the posted message")

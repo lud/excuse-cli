@@ -10,9 +10,8 @@ use crate::add_text::render_add;
 use crate::check::{CheckOptions, check};
 use crate::check_text::render_check;
 use crate::claude_code_hook::{
-    CheckHookAnswer, CheckHookOptions, HookEvent, MaxBlocks, OnError, OnUnchanged,
-    UserPromptSubmitOptions, UserPromptSubmitResponse, check_hook, system_message,
-    user_prompt_submit,
+    CheckHookAnswer, CheckHookOptions, HookEvent, MaxBlocks, OnError, OnUnchanged, ReceiveOptions,
+    ReceiveResponse, check_hook, receive, system_message,
 };
 use crate::coverage_format::CoverageFormat;
 use crate::error::Error;
@@ -191,7 +190,7 @@ enum ClaudeCodeCommand {
         tool: Option<String>,
     },
     #[command(about = "Give the agent the messages left for it")]
-    UserPromptSubmit,
+    Receive,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -456,12 +455,12 @@ where
                     };
                     Ok(check_hook_answer(check_hook(&options, stdin, &mut warn)))
                 }
-                ClaudeCodeCommand::UserPromptSubmit => {
-                    let options = UserPromptSubmitOptions {
+                ClaudeCodeCommand::Receive => {
+                    let options = ReceiveOptions {
                         temp_dir: temp_dir.to_string(),
                         uid,
                     };
-                    user_prompt_submit(&options, stdin).map(user_prompt_submit_answer)
+                    receive(&options, stdin).map(receive_answer)
                 }
             };
             return answer_hook(answer, &cwd, stdout);
@@ -476,7 +475,7 @@ where
     }
 }
 
-fn user_prompt_submit_answer(response: UserPromptSubmitResponse) -> Option<serde_json::Value> {
+fn receive_answer(response: ReceiveResponse) -> Option<serde_json::Value> {
     response.additional_context.map(|context| {
         serde_json::json!({
             "hookSpecificOutput": {

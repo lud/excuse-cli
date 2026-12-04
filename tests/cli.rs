@@ -206,7 +206,7 @@ mod current_directory_that_is_not_utf8 {
             return;
         };
         let mut child = Command::new(env!("CARGO_BIN_EXE_excuse"))
-            .args(["hook", "claude-code", "user-prompt-submit"])
+            .args(["hook", "claude-code", "receive"])
             .current_dir(&cwd)
             .env("TMPDIR", tmp.path())
             .stdin(Stdio::piped())
@@ -331,7 +331,7 @@ mod claude_code_hook {
     // the system: the test user owns the directories it creates.
     fn hook(cwd: &Path, temp: &Path, input: &str) -> Output {
         let mut child = Command::new(env!("CARGO_BIN_EXE_excuse"))
-            .args(["hook", "claude-code", "user-prompt-submit"])
+            .args(["hook", "claude-code", "receive"])
             .current_dir(cwd)
             .env("TMPDIR", temp)
             .stdin(Stdio::piped())

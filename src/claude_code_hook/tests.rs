@@ -174,7 +174,7 @@ mod invalid_input {
     }
 }
 
-mod user_prompt_submit_command {
+mod receive_command {
     use super::*;
 
     struct Setup {
@@ -192,8 +192,8 @@ mod user_prompt_submit_command {
             Setup { tmp, uid }
         }
 
-        fn options(&self) -> UserPromptSubmitOptions {
-            UserPromptSubmitOptions {
+        fn options(&self) -> ReceiveOptions {
+            ReceiveOptions {
                 temp_dir: self.tmp.path("temp"),
                 uid: self.uid,
             }
@@ -220,13 +220,13 @@ mod user_prompt_submit_command {
             mailbox::post(&self.mailbox(id), message).expect("posting a message");
         }
 
-        fn submit(&self, id: &str) -> Result<UserPromptSubmitResponse, Error> {
+        fn receive_as(&self, id: &str) -> Result<ReceiveResponse, Error> {
             let input = format!(r#"{{"session_id":"{id}","prompt":"go on"}}"#);
-            user_prompt_submit(&self.options(), &mut input.as_bytes())
+            receive(&self.options(), &mut input.as_bytes())
         }
 
         fn context(&self, id: &str) -> Option<String> {
-            self.submit(id)
+            self.receive_as(id)
                 .expect("the hook answers")
                 .additional_context
         }
@@ -329,7 +329,7 @@ mod user_prompt_submit_command {
     #[test]
     fn invalid_input_creates_nothing() {
         let setup = Setup::new();
-        let result = user_prompt_submit(&setup.options(), &mut &br#"{"session_id":"../x"}"#[..]);
+        let result = receive(&setup.options(), &mut &br#"{"session_id":"../x"}"#[..]);
         assert_eq!(
             input_cause(result.map(|_| String::new())),
             "session_id must be 1 to 128 ASCII letters, digits, - or _"
@@ -343,7 +343,7 @@ mod user_prompt_submit_command {
         fs::create_dir_all(setup.root()).expect("creating the user directory");
         fs::set_permissions(setup.root(), fs::Permissions::from_mode(0o777))
             .expect("setting the mode");
-        let result = user_prompt_submit(&setup.options(), &mut &b"{}"[..]);
+        let result = receive(&setup.options(), &mut &b"{}"[..]);
         assert_eq!(
             input_cause(result.map(|_| String::new())),
             "no session_id string"
@@ -356,7 +356,7 @@ mod user_prompt_submit_command {
         setup.post("abc", "kept");
         fs::set_permissions(setup.root(), fs::Permissions::from_mode(0o777))
             .expect("setting the mode");
-        match setup.submit("abc") {
+        match setup.receive_as("abc") {
             Err(Error::HookStateUnusable { path, source }) => {
                 assert_eq!(path, setup.root());
                 assert_eq!(source.to_string(), "can be written by other users");
@@ -373,7 +373,7 @@ mod user_prompt_submit_command {
         let mailbox = setup.mailbox("abc");
         {
             let _locked = Locked::new(&mailbox);
-            match setup.submit("abc") {
+            match setup.receive_as("abc") {
                 Err(Error::HookStateUnusable { path, .. }) => assert_eq!(path, mailbox),
                 other => panic!("expected hook_state_unusable, got {other:?}"),
             }
