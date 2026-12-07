@@ -7,9 +7,9 @@ read the profiles of rustc.
 ```sh
 rustup component add llvm-tools
 cargo install cargo-llvm-cov
-mkdir -p target/coverage
-excuse init --coverage-format lcov --coverage-report target/coverage/lcov.info
-cargo llvm-cov --lcov --output-path target/coverage/lcov.info && excuse check
+excuse init --coverage-format lcov --coverage-report target/coverage/lcov.info \
+  --coverage-command "mkdir -p target/coverage && cargo llvm-cov --lcov --output-path target/coverage/lcov.info"
+excuse check --run-coverage
 ```
 
 ## Test code
@@ -25,8 +25,10 @@ files:
 mod tests; // src/parser/tests.rs
 ```
 
-```sh
-cargo llvm-cov --lcov --output-path target/coverage/lcov.info --ignore-filename-regex '/tests\.rs$'
+and in the frontmatter of the excuse file:
+
+```toml
+coverage_command = "mkdir -p target/coverage && cargo llvm-cov --lcov --output-path target/coverage/lcov.info --ignore-filename-regex '/tests\\.rs$'"
 ```
 
 ## Compiler versions

@@ -29,8 +29,9 @@ Then:
 
 ```sh
 mix deps.get
-excuse init --coverage-format lcov --coverage-report cover/lcov.info
-mix coveralls.lcov && excuse check
+excuse init --coverage-format lcov --coverage-report cover/lcov.info \
+  --coverage-command "mix coveralls.lcov"
+excuse check --run-coverage
 ```
 
 `mix coveralls.lcov` runs the tests and writes `cover/lcov.info`.

@@ -33,11 +33,12 @@ On other platforms, build it with Rust: `cargo install --git https://github.com/
 
 1. Configure the coverage tool to write an LCOV report listing every source file,
    including the files no test loads. See the setup of the language below.
-2. In the directory holding the code to check, usually the root of the project: `excuse
-   init --coverage-format lcov --coverage-report <path of the report>`.
-3. Run the coverage tool, then `excuse check`. In an existing project the first run lists
-   every uncovered block: handle them as [SKILL.md](SKILL.md) says.
-4. Commit `test-excuses.txt`, and run the coverage tool and `excuse check` in CI.
+2. In the directory holding the code to check, usually the root of the project:
+   `excuse init --coverage-format lcov --coverage-report <path of the report>
+   --coverage-command "<command that writes the report>"`.
+3. Run `excuse check --run-coverage`. In an existing project the first run lists every
+   uncovered block: handle them as [SKILL.md](SKILL.md) says.
+4. Commit `test-excuses.txt`, and run `excuse check --run-coverage` in CI.
 
 ## Languages
 

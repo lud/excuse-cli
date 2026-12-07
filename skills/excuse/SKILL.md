@@ -16,15 +16,20 @@ code that must exist and that no test can reach.
 ## The rule
 
 `excuse check` passes before the work is handed over: a commit, a pull request, a task
-reported as done. It reads the report and runs no test, so run the coverage tool first
-(the command of each language is in [install.md](install.md)).
+reported as done. Run it as `excuse check --run-coverage`: it runs the `coverage_command`
+of the excuse file, then checks the report that command wrote. Plain `excuse check` reads
+the report as it is and runs no test.
 
 ## Commands
 
-- `excuse init --coverage-format lcov --coverage-report <path>`: creates
-  `test-excuses.txt` in the current directory, pointing to the coverage report.
-- `excuse check`: compares the report with the excuse file and lists every problem. Writes
-  nothing.
+- `excuse init --coverage-format lcov --coverage-report <path> --coverage-command <command>`:
+  creates `test-excuses.txt` in the current directory, pointing to the coverage report and
+  recording the shell command that writes it (the command of each language is in
+  [install.md](install.md)). The command runs with `sh -c` from the directory of the excuse
+  file.
+- `excuse check [--run-coverage]`: compares the report with the excuse file and lists every
+  problem. Writes nothing. `--run-coverage` first runs the `coverage_command`, and fails if
+  the command fails or leaves the report unchanged.
 - `excuse add <range>... <reason>`: excuses ranges of uncovered code, with one reason for
   all.
 - `excuse rm <range>...`: removes the entries at exactly these ranges.
@@ -41,7 +46,7 @@ excuse file is found by walking up from the current directory, or named with `--
 
 ## Principles
 
-- Run `excuse check` whenever the tests go green; it takes a second.
+- Run `excuse check --run-coverage` whenever the tests go green.
 - For each uncovered block, ask why the code is there. If it answers a real need, write a
   test for it, even when no test asked for that case yet. If it is noise, or handles a
   situation that cannot happen, remove it.
@@ -62,11 +67,10 @@ goes.
 One way to fit `excuse` in, among others:
 
 1. Write a failing test, implement until the tests are green.
-2. Run the coverage tool and `excuse check`. Test or remove the uncovered code; no excuse
-   yet.
+2. Run `excuse check --run-coverage`. Test or remove the uncovered code; no excuse yet.
 3. Refactor until the tests are green again.
-4. Run the coverage tool and `excuse check`. Fix the entry problems the refactor caused,
-   and excuse what remains uncovered, as a last resort.
+4. Run `excuse check --run-coverage`. Fix the entry problems the refactor caused, and
+   excuse what remains uncovered, as a last resort.
 
 ## Fixing problems
 
@@ -91,4 +95,7 @@ same manual move.
 `excuse add` refuses the whole request when a range is covered, blank, holds no uncovered
 line, or overlaps an entry: take the range from the `uncovered` problem of `excuse check`.
 An error about the report (`report_not_found`, `report_source_not_found`, ...) usually
-means the report is missing or out of date: run the coverage tool again.
+means the report is missing or out of date: run `excuse check --run-coverage`. The error
+`coverage_command_not_configured` means the frontmatter of the excuse file lacks
+`coverage_command`: add `coverage_command = "<command>"`, with the command of the language
+from [install.md](install.md).
