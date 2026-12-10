@@ -2,6 +2,7 @@
 version = 1
 format = "lcov"
 report = "target/coverage/lcov.info"
+coverage_command = "just coverage"
 +++
 
 src/atomic_write.rs:44 e5f732ef53f5 Removes the temporary file after a failed write or rename (full disk, I/O error), which tests cannot cause without root
