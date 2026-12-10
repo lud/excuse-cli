@@ -2,6 +2,45 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.3.0] - 2026-12-10
+
+### 🚀 Features
+
+- *(skill)* Add an agent skill to install and use excuse
+- *(cli)* Describe every command, argument and option in the help
+- *(init)* Write the coverage command in the excuse file
+- *(check)* Run the coverage command before checking with --run-coverage
+- *(hook)* Add the mailbox for the next turn of the agent
+- *(hook)* Deliver the mailbox to the agent with the user-prompt-submit hook
+- *(hook)* Check the coverage at the end of each turn with the stop hook
+- *(hook)* Send the agent back 5 times at most in a turn
+- *(hook)* Configure the claude code check with its options
+- *(hook)* Gate tool calls with the claude code check
+- *(hook)* Rename the user-prompt-submit hook command to receive
+- *(hook)* Answer any hook event with the claude code check
+- *(hook)* Verify that the claude code hooks can work
+
+### 🚜 Refactor
+
+- *(parser)* Name invalid ranges with the vocabulary of the spec
+- Drop two unreachable branches that newer compilers count as lines
+
+### 📚 Documentation
+
+- *(skill)* Run the coverage through excuse check --run-coverage
+
+### 🧪 Testing
+
+- Add missing tests on hooks
+- *(cli)* Accept a hook that exits before reading its input
+
+### ⚙️ Miscellaneous Tasks
+
+- Let dependabot update cargo dependencies and github actions
+- Run the tests and the coverage check on pull requests
+- Pin the rust toolchain and let dependabot update it
+- Configure the coverage command of the excuse file
+
 ## [0.2.0] - 2026-11-29
 
 ### 🚀 Features
