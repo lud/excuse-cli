@@ -214,12 +214,18 @@ mod current_directory_that_is_not_utf8 {
             .stderr(Stdio::piped())
             .spawn()
             .expect("running excuse");
-        child
+        // The hook answers before reading its input, and may exit before it is written.
+        match child
             .stdin
             .take()
             .expect("the stdin of the hook")
             .write_all(br#"{"session_id":"abc"}"#)
-            .expect("writing the input");
+        {
+            Err(error) if error.kind() != std::io::ErrorKind::BrokenPipe => {
+                panic!("writing the input: {error}")
+            }
+            _ => {}
+        }
         let output = child.wait_with_output().expect("waiting for excuse");
         assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
         assert_eq!(stderr(&output), "");
