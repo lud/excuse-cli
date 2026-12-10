@@ -490,7 +490,7 @@ fn check_hook_answer(answer: CheckHookAnswer) -> Option<serde_json::Value> {
     let mut document = serde_json::Map::new();
     if let Some(send_back) = answer.send_back {
         match send_back.event {
-            HookEvent::Stop => {
+            HookEvent::Stop | HookEvent::Other => {
                 document.insert("decision".to_string(), "block".into());
                 document.insert("reason".to_string(), send_back.reason.into());
             }

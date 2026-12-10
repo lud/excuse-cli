@@ -1904,24 +1904,71 @@ mod check_command {
         }
 
         #[test]
-        fn other_events_are_not_supported() {
-            let project = Project::in_repo(COVERAGE, "");
-            for event in [
+        fn other_events_send_the_agent_back_in_the_common_format() {
+            let project = Project::in_repo(COVERAGE, "").max_blocks(MaxBlocks::Limit(10));
+            for (n, event) in [
                 "SubagentStop",
+                "PostToolUse",
                 "UserPromptSubmit",
                 "SessionStart",
                 "stop",
                 "Stop ",
                 "",
-            ] {
-                let input = format!(r#"{{"session_id":"abc","hook_event_name":"{event}"}}"#);
+            ]
+            .iter()
+            .enumerate()
+            {
+                project.change_tree();
+                let input = format!(
+                    r#"{{"session_id":"abc","hook_event_name":"{event}","stop_hook_active":false}}"#
+                );
                 assert_eq!(
                     project.hook(&input),
-                    invalid("unsupported hook_event_name"),
+                    CheckHookAnswer {
+                        send_back: Some(SendBack {
+                            event: HookEvent::Other,
+                            reason: project.problems_reason(&format!(
+                                "{} {WAY_OUT_RELEASE}",
+                                count_line(n as u32 + 1, 10)
+                            )),
+                        }),
+                        system_message: None,
+                    },
                     "{event:?}"
                 );
             }
-            assert_eq!(project.runs(), 0);
+            assert_eq!(project.runs(), 7);
+        }
+
+        #[test]
+        fn stop_hook_active_only_starts_a_new_count_for_stop() {
+            let project = Project::in_repo(COVERAGE, "");
+            project.set_blocks("3");
+            let input = r#"{"session_id":"abc","agent_id":"a1","hook_event_name":"SubagentStop","stop_hook_active":false}"#;
+            project.hook(input);
+            project.change_tree();
+            assert_eq!(
+                reason_of(&project.hook(input)),
+                project.problems_reason(&format!("{} {WAY_OUT_RELEASE}", count_line(2, 5)))
+            );
+            project.change_tree();
+            assert_eq!(
+                reason_of(&project.continued_stop()),
+                project.problems_reason(&format!("{} {WAY_OUT_RELEASE}", count_line(4, 5)))
+            );
+        }
+
+        #[test]
+        fn an_event_that_ignores_blocks_is_set_up_with_a_limit_of_0() {
+            let project = Project::in_repo(COVERAGE, "").max_blocks(MaxBlocks::Limit(0));
+            assert_eq!(
+                project.hook(r#"{"session_id":"abc","hook_event_name":"SessionStart"}"#),
+                told(left_system_message(0))
+            );
+            assert_eq!(
+                project.messages(),
+                [left_message(0, &project.check_text(&project.cwd()))]
+            );
         }
 
         #[test]

@@ -37,8 +37,6 @@ pub enum HookInputError {
     InvalidSessionId,
     #[error("no hook_event_name string")]
     NoEventName,
-    #[error("unsupported hook_event_name")]
-    UnsupportedEvent,
     #[error("agent_id must be 1 to 128 ASCII letters, digits, - or _")]
     InvalidAgentId,
     #[error("no tool_name string")]
@@ -108,7 +106,7 @@ fn parse_check_input(
     {
         Some("Stop") => HookEvent::Stop,
         Some("PreToolUse") => HookEvent::PreToolUse,
-        Some(_) => return Err(HookInputError::UnsupportedEvent),
+        Some(_) => HookEvent::Other,
         None => return Err(HookInputError::NoEventName),
     };
     if let Some(tool) = tool {
@@ -193,6 +191,7 @@ pub struct CheckHookOptions {
 pub enum HookEvent {
     Stop,
     PreToolUse,
+    Other,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

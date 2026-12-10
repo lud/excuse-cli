@@ -4226,6 +4226,22 @@ mod hook_check {
     }
 
     #[test]
+    fn other_events_are_sent_back_in_the_common_format() {
+        let setup = Setup::repo(&excuse_file(COVERAGE, ""));
+        let input = r#"{"session_id":"abc","agent_id":"a1","hook_event_name":"SubagentStop","stop_hook_active":false}"#;
+        assert_eq!(
+            answer(&setup.run_input(&CHECK, input)),
+            json!({
+                "decision": "block",
+                "reason": problems_reason(
+                    &setup.cwd(),
+                    &format!("You were sent back 1 of 20 times, at most 19 more times. {WAY_OUT_REPEAT}")
+                ),
+            })
+        );
+    }
+
+    #[test]
     fn a_denied_call_and_a_system_message_are_one_answer() {
         let setup = Setup::repo(&excuse_file(
             &format!("rm -rf .git && mkdir .git; {COVERAGE}"),
