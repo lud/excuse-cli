@@ -1563,6 +1563,33 @@ mod check_command {
         }
 
         #[test]
+        fn a_saved_result_that_cannot_be_decoded_runs_the_check_again() {
+            let project = repeating(COVERAGE, "");
+            project.stop();
+            for (n, saved) in [
+                &b"maybe\nsomething"[..],
+                b"problems",
+                b"",
+                b"\xff\xfe\nproblems",
+            ]
+            .iter()
+            .enumerate()
+            {
+                fs::write(project.result_file(), saved).expect("writing the result");
+                let answer = project.continued_stop();
+                assert_eq!(
+                    reason_of(&answer),
+                    project.problems_reason(&format!(
+                        "{} {WAY_OUT_REPEAT}",
+                        count_line(n as u32 + 2, 5)
+                    )),
+                    "{saved:?}"
+                );
+                assert_eq!(project.runs(), n + 2, "{saved:?}");
+            }
+        }
+
+        #[test]
         fn a_saved_result_that_cannot_be_read_lets_the_agent_go() {
             let project = repeating(COVERAGE, "");
             project.stop();
@@ -1961,6 +1988,38 @@ mod check_command {
                 project.hook(input);
                 assert!(!fs::exists(project.root()).expect("looking"), "{input}");
             }
+        }
+
+        #[test]
+        fn invalid_input_with_a_refused_session_directory_tells_both() {
+            let project = Project::in_repo(COVERAGE, "");
+            fs::create_dir_all(project.root()).expect("creating the user directory");
+            fs::set_permissions(project.root(), fs::Permissions::from_mode(0o777))
+                .expect("setting the mode");
+            assert_eq!(
+                project.hook(r#"{"session_id":"abc"}"#),
+                told(format!(
+                    "excuse: invalid input from Claude Code\n  caused by: no hook_event_name string\n\nexcuse: cannot use the state of the hook at ../temp/excuse-{}\n  caused by: can be written by other users",
+                    project.uid
+                ))
+            );
+            assert_eq!(project.runs(), 0);
+        }
+
+        #[test]
+        fn invalid_input_that_cannot_be_posted_tells_both() {
+            let project = Project::in_repo(COVERAGE, "");
+            let _locked = project.read_only_session();
+            let answer = project.hook(r#"{"session_id":"abc"}"#);
+            assert!(answer.send_back.is_none(), "{answer:?}");
+            let message = message_of(&answer);
+            assert!(
+                message.starts_with(&format!(
+                    "excuse: invalid input from Claude Code\n  caused by: no hook_event_name string\n\nexcuse: cannot use the state of the hook at {}/mailbox\n  caused by: ",
+                    project.shown_session()
+                )),
+                "{message}"
+            );
         }
 
         #[test]
