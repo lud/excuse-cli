@@ -736,7 +736,14 @@ mod help_and_version {
             .map(clap::Command::get_name)
             .filter(|name| *name != "help")
             .collect();
-        assert_eq!(names, ["check", "receive"]);
+        assert_eq!(names, ["check", "receive", "verify"]);
+        assert_eq!(
+            subcommand(claude_code, "verify")
+                .get_about()
+                .map(ToString::to_string)
+                .as_deref(),
+            Some("Check that the hook can work in this project, without running the check")
+        );
         assert_eq!(
             subcommand(claude_code, "check")
                 .get_about()
@@ -4289,6 +4296,98 @@ mod hook_check {
         let mut args = gate_args();
         args.extend_from_slice(&["--tool", "Bash"]);
         assert_argument_error(&setup.run_input(&args, HANDBACK_INPUT), "--tool");
+    }
+
+    const VERIFY: [&str; 3] = ["hook", "claude-code", "verify"];
+    const VERIFY_INTRO: &str = "excuse hook claude-code check cannot work in this project, so the coverage of the code will not be checked. Fix it if it belongs to the current work, otherwise report it.";
+    const NO_COMMAND: &str = "the excuse file does not configure a coverage command, add coverage_command to its frontmatter";
+    const SESSION_START: &str = r#"{"session_id":"abc","hook_event_name":"SessionStart"}"#;
+
+    fn without_command() -> String {
+        let excuses = excuse_file(COVERAGE, "");
+        let line = format!("coverage_command = \"{COVERAGE}\"\n");
+        assert!(excuses.contains(&line));
+        excuses.replace(&line, "")
+    }
+
+    #[test]
+    fn verify_gives_no_answer_when_the_hook_can_work() {
+        let setup = Setup::repo(&excuse_file(COVERAGE, ""));
+        let output = setup.run_input(&VERIFY, SESSION_START);
+        assert_no_answer(&output);
+        assert_eq!(output.stderr, "");
+    }
+
+    #[test]
+    fn verify_tells_the_agent_and_the_user() {
+        let setup = Setup::repo(&without_command());
+        assert_eq!(
+            answer(&setup.run_input(&VERIFY, SESSION_START)),
+            json!({
+                "hookSpecificOutput": {
+                    "hookEventName": "SessionStart",
+                    "additionalContext": format!("{VERIFY_INTRO}\n\nerror: {NO_COMMAND}"),
+                },
+                "systemMessage": format!("excuse: {NO_COMMAND}"),
+            })
+        );
+    }
+
+    #[test]
+    fn verify_names_the_event_of_the_input() {
+        let setup = Setup::repo(&without_command());
+        let input = r#"{"session_id":"abc","agent_id":"a1","hook_event_name":"SubagentStart"}"#;
+        assert_eq!(
+            answer(&setup.run_input(&VERIFY, input))["hookSpecificOutput"]["hookEventName"],
+            "SubagentStart"
+        );
+    }
+
+    #[test]
+    fn verify_of_an_invalid_input_only_tells_the_user() {
+        let setup = Setup::repo(&excuse_file(COVERAGE, ""));
+        assert_eq!(
+            answer(&setup.run_input(&VERIFY, r#"{"session_id":"abc"}"#)),
+            json!({"systemMessage": "excuse: invalid input from Claude Code\n  caused by: no hook_event_name string"})
+        );
+    }
+
+    #[test]
+    fn verify_takes_the_excuse_file_option_and_ignores_the_format() {
+        let setup = Setup::repo(&without_command());
+        setup
+            .tmp
+            .file("proj/other-excuses.txt", excuse_file(COVERAGE, ""));
+        let mut args = VERIFY.to_vec();
+        args.extend_from_slice(&["--exfile", "other-excuses.txt", "--format", "json"]);
+        assert_no_answer(&setup.run_input(&args, SESSION_START));
+    }
+
+    #[test]
+    fn verify_writes_warnings_to_stderr() {
+        let excuses = excuse_file(COVERAGE, "").replacen("+++\n", "+++\nfoo = 1\n", 1);
+        let setup = Setup::repo(&excuses);
+        let output = setup.run_input(&VERIFY, SESSION_START);
+        assert_no_answer(&output);
+        assert_eq!(
+            output.stderr,
+            "warning: unknown key `foo` in the frontmatter of the excuse file\n"
+        );
+    }
+
+    #[test]
+    fn verify_has_none_of_the_options_of_check() {
+        let setup = Setup::repo(&excuse_file(COVERAGE, ""));
+        for option in [
+            &["--tool", "Bash"][..],
+            &["--max-blocks", "3"][..],
+            &["--on-error", "block"][..],
+            &["--on-unchanged", "repeat"][..],
+        ] {
+            let mut args = VERIFY.to_vec();
+            args.extend_from_slice(option);
+            assert_argument_error(&setup.run_input(&args, SESSION_START), option[0]);
+        }
     }
 
     #[test]

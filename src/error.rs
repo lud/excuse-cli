@@ -83,6 +83,8 @@ pub enum Error {
         #[source]
         source: GitError,
     },
+    #[error("not in a git repository: excuse hooks check nothing outside one")]
+    NotAGitRepository,
     #[error("cannot use the state of the hook at {path}")]
     HookStateUnusable {
         path: String,
@@ -122,6 +124,7 @@ impl Error {
             Error::HookStateUnusable { .. } => "hook_state_unusable",
             Error::HookInputInvalid { .. } => "hook_input_invalid",
             Error::GitUnavailable { .. } => "git_unavailable",
+            Error::NotAGitRepository => "not_a_git_repository",
         }
     }
 }
@@ -275,9 +278,8 @@ impl serde::Serialize for Details<'_> {
             }
             Error::CurrentDirUnavailable
             | Error::InvalidArguments { .. }
-            | Error::CoverageCommandNotConfigured => {
-                serializer.serialize_struct("Details", 0)?.end()
-            }
+            | Error::CoverageCommandNotConfigured
+            | Error::NotAGitRepository => serializer.serialize_struct("Details", 0)?.end(),
             Error::CoverageCommandFailed {
                 command,
                 exit_code,

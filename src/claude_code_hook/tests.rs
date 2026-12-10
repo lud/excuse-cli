@@ -2533,4 +2533,467 @@ mod check_command {
             assert_eq!(project.runs(), 0);
         }
     }
+
+    mod verify_command {
+        use super::*;
+
+        const INTRO: &str = "excuse hook claude-code check cannot work in this project, so the coverage of the code will not be checked. Fix it if it belongs to the current work, otherwise report it.";
+        const NOT_A_REPOSITORY: &str =
+            "error: not in a git repository: excuse hooks check nothing outside one";
+        const NO_COMMAND: &str = "error: the excuse file does not configure a coverage command, add coverage_command to its frontmatter";
+        const WITHOUT_COMMAND: &str =
+            "+++\nversion = 1\nformat = \"lcov\"\nreport = \"cover/lcov.info\"\n+++\n";
+
+        fn options(project: &Project) -> VerifyOptions {
+            VerifyOptions {
+                cwd: project.options.cwd.clone(),
+                exfile: project.options.exfile.clone(),
+                temp_dir: project.options.temp_dir.clone(),
+                uid: project.uid,
+                git: project.options.git.clone(),
+            }
+        }
+
+        fn verify_with(options: &VerifyOptions, input: &str) -> VerifyAnswer {
+            verify(options, &mut input.as_bytes(), &mut |_| {})
+        }
+
+        fn session_start(project: &Project) -> VerifyAnswer {
+            verify_with(
+                &options(project),
+                r#"{"session_id":"abc","hook_event_name":"SessionStart","source":"startup"}"#,
+            )
+        }
+
+        fn subagent_start(project: &Project) -> VerifyAnswer {
+            verify_with(
+                &options(project),
+                r#"{"session_id":"abc","agent_id":"a1","agent_type":"implementer","hook_event_name":"SubagentStart"}"#,
+            )
+        }
+
+        // The answer to an input that names its event, for problems given in their text form.
+        fn problems(event: &str, problems: &[&str]) -> VerifyAnswer {
+            VerifyAnswer {
+                context: Some(AgentContext {
+                    event: event.to_string(),
+                    text: format!("{INTRO}\n\n{}", problems.join("\n\n")),
+                }),
+                system_message: Some(user_text(problems)),
+            }
+        }
+
+        fn user_text(problems: &[&str]) -> String {
+            problems
+                .iter()
+                .map(|problem| {
+                    format!(
+                        "excuse: {}",
+                        problem.strip_prefix("error: ").expect("an error")
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join("\n\n")
+        }
+
+        fn context_text(answer: &VerifyAnswer) -> &str {
+            &answer
+                .context
+                .as_ref()
+                .unwrap_or_else(|| panic!("expected a context, got {answer:?}"))
+                .text
+        }
+
+        fn outside_a_repository(excuses: &str) -> Project {
+            let tmp = TestDir::new();
+            tmp.file("proj/lib/a.ex", SOURCE);
+            tmp.file("proj/lcov.src", REPORT);
+            tmp.file("proj/test-excuses.txt", excuses);
+            Project::around(tmp)
+        }
+
+        // The error `check` gives for the excuse file of the project: an independent reading.
+        fn excuse_file_error(project: &Project) -> String {
+            let options = crate::check::CheckOptions {
+                cwd: project.cwd(),
+                exfile: None,
+                run_coverage: false,
+            };
+            let error = check(&options, &mut |_| {}, &mut io::sink())
+                .expect_err("an excuse file that cannot be read");
+            render_error(&error, &project.cwd())
+                .trim_end_matches('\n')
+                .to_string()
+        }
+
+        fn assert_untouched_check_state(project: &Project, dir: &str) {
+            for file in ["tree-state", "blocks", "last-result"] {
+                assert!(
+                    !fs::exists(format!("{dir}/{file}")).expect("looking"),
+                    "{file}"
+                );
+            }
+            assert_eq!(project.runs(), 0, "the coverage command does not run");
+        }
+
+        mod a_project_ready_for_the_hook {
+            use super::*;
+
+            #[test]
+            fn gets_no_answer_and_prepares_the_session_directory() {
+                let project = Project::in_repo(COVERAGE, "");
+                assert_eq!(session_start(&project), VerifyAnswer::default());
+                assert!(fs::exists(project.session("abc")).expect("looking"));
+                assert_untouched_check_state(&project, &project.session("abc"));
+                assert_eq!(project.messages(), Vec::<String>::new());
+            }
+
+            #[test]
+            fn a_subagent_gets_no_answer_and_its_state_directory() {
+                let project = Project::in_repo(COVERAGE, "");
+                assert_eq!(subagent_start(&project), VerifyAnswer::default());
+                assert!(fs::exists(project.agent_dir("a1")).expect("looking"));
+                assert_untouched_check_state(&project, &project.agent_dir("a1"));
+                assert_eq!(project.messages(), Vec::<String>::new());
+            }
+
+            #[test]
+            fn from_a_subdirectory() {
+                let project = Project::in_repo(COVERAGE, "");
+                let mut options = options(&project);
+                options.cwd = project.tmp.dir("proj/lib");
+                let answer = verify_with(
+                    &options,
+                    r#"{"session_id":"abc","hook_event_name":"SessionStart"}"#,
+                );
+                assert_eq!(answer, VerifyAnswer::default());
+            }
+
+            #[test]
+            fn with_the_excuse_file_option() {
+                let project = Project::in_repo(COVERAGE, "");
+                project.tmp.file("proj/test-excuses.txt", WITHOUT_COMMAND);
+                project
+                    .tmp
+                    .file("proj/other-excuses.txt", excuse_file(COVERAGE, ""));
+                let mut options = options(&project);
+                options.exfile = Some("other-excuses.txt".to_string());
+                let answer = verify_with(
+                    &options,
+                    r#"{"session_id":"abc","hook_event_name":"SessionStart"}"#,
+                );
+                assert_eq!(answer, VerifyAnswer::default());
+            }
+
+            #[test]
+            fn warnings_go_to_the_callback() {
+                let project = Project::in_repo(COVERAGE, "");
+                project.tmp.file(
+                    "proj/test-excuses.txt",
+                    excuse_file(COVERAGE, "").replacen("+++\n", "+++\nfoo = 1\n", 1),
+                );
+                let mut warnings = Vec::new();
+                let input = r#"{"session_id":"abc","hook_event_name":"SessionStart"}"#;
+                let answer = verify(&options(&project), &mut input.as_bytes(), &mut |warning| {
+                    warnings.push(warning)
+                });
+                assert_eq!(answer, VerifyAnswer::default());
+                assert_eq!(
+                    warnings,
+                    [Warning::UnknownFrontmatterKey {
+                        key: "foo".to_string()
+                    }]
+                );
+            }
+        }
+
+        mod problems_of_the_project {
+            use super::*;
+
+            #[test]
+            fn outside_a_git_repository() {
+                let project = outside_a_repository(&excuse_file(COVERAGE, ""));
+                assert_eq!(
+                    session_start(&project),
+                    problems("SessionStart", &[NOT_A_REPOSITORY])
+                );
+            }
+
+            #[test]
+            fn a_broken_repository() {
+                let project = outside_a_repository(&excuse_file(COVERAGE, ""));
+                project.tmp.dir("proj/.git");
+                let answer = session_start(&project);
+                let text = context_text(&answer);
+                let start = format!(
+                    "{INTRO}\n\nerror: git cannot read the working tree\n  caused by: git "
+                );
+                assert!(text.starts_with(&start), "{text}");
+                let message = answer.system_message.as_deref().expect("a system message");
+                assert!(
+                    message
+                        .starts_with("excuse: git cannot read the working tree\n  caused by: git "),
+                    "{message}"
+                );
+            }
+
+            #[test]
+            fn git_that_cannot_run() {
+                let project = Project::in_repo(COVERAGE, "");
+                let mut options = options(&project);
+                options.git = "/nonexistent/git".to_string();
+                let answer = verify_with(
+                    &options,
+                    r#"{"session_id":"abc","hook_event_name":"SessionStart"}"#,
+                );
+                let text = context_text(&answer);
+                assert!(
+                    text.starts_with(&format!(
+                        "{INTRO}\n\nerror: git cannot read the working tree\n  caused by: "
+                    )),
+                    "{text}"
+                );
+                assert_eq!(text.matches("\n\nerror: ").count(), 1, "{text}");
+            }
+
+            #[test]
+            fn no_excuse_file_skips_the_coverage_command() {
+                let tmp = TestDir::new();
+                committed_repo(&tmp, "proj", &[("lib/a.ex", SOURCE)]);
+                let project = Project::around(tmp);
+                let error = excuse_file_error(&project);
+                assert!(error.contains("no test-excuses.txt found"), "{error}");
+                assert_eq!(session_start(&project), problems("SessionStart", &[&error]));
+            }
+
+            #[test]
+            fn an_invalid_excuse_file() {
+                let project = Project::in_repo(COVERAGE, "");
+                project
+                    .tmp
+                    .file("proj/test-excuses.txt", "no frontmatter\n");
+                let error = excuse_file_error(&project);
+                assert_eq!(session_start(&project), problems("SessionStart", &[&error]));
+            }
+
+            #[test]
+            fn no_coverage_command() {
+                let project = Project::in_repo(COVERAGE, "");
+                project.tmp.file("proj/test-excuses.txt", WITHOUT_COMMAND);
+                assert_eq!(
+                    session_start(&project),
+                    problems("SessionStart", &[NO_COMMAND])
+                );
+            }
+
+            #[test]
+            fn every_problem_is_reported_in_order() {
+                let project = outside_a_repository(WITHOUT_COMMAND);
+                assert_eq!(
+                    session_start(&project),
+                    problems("SessionStart", &[NOT_A_REPOSITORY, NO_COMMAND])
+                );
+            }
+
+            #[test]
+            fn the_event_of_the_input_names_the_context() {
+                let project = Project::in_repo(COVERAGE, "");
+                project.tmp.file("proj/test-excuses.txt", WITHOUT_COMMAND);
+                for event in [
+                    "SessionStart",
+                    "SubagentStart",
+                    "PostToolUse",
+                    "Anything",
+                    "",
+                ] {
+                    let input = format!(r#"{{"session_id":"abc","hook_event_name":"{event}"}}"#);
+                    assert_eq!(
+                        verify_with(&options(&project), &input),
+                        problems(event, &[NO_COMMAND]),
+                        "{event:?}"
+                    );
+                }
+            }
+        }
+
+        mod the_mailbox {
+            use super::*;
+
+            #[test]
+            fn a_subagent_posts_its_problems_for_the_main_agent() {
+                let project = Project::in_repo(COVERAGE, "");
+                project.tmp.file("proj/test-excuses.txt", WITHOUT_COMMAND);
+                assert_eq!(
+                    subagent_start(&project),
+                    problems("SubagentStart", &[NO_COMMAND])
+                );
+                assert_eq!(project.messages(), [format!("{INTRO}\n\n{NO_COMMAND}")]);
+            }
+
+            #[test]
+            fn the_main_agent_posts_nothing() {
+                let project = Project::in_repo(COVERAGE, "");
+                project.tmp.file("proj/test-excuses.txt", WITHOUT_COMMAND);
+                session_start(&project);
+                assert_eq!(project.messages(), Vec::<String>::new());
+            }
+        }
+
+        mod state_of_the_hook {
+            use super::*;
+
+            #[test]
+            fn a_refused_session_directory_is_a_problem_among_others() {
+                let project = Project::in_repo(COVERAGE, "");
+                project.tmp.file("proj/test-excuses.txt", WITHOUT_COMMAND);
+                fs::create_dir_all(project.root()).expect("creating the user directory");
+                fs::set_permissions(project.root(), fs::Permissions::from_mode(0o777))
+                    .expect("setting the mode");
+                let refused = format!(
+                    "error: cannot use the state of the hook at ../temp/excuse-{}\n  caused by: can be written by other users",
+                    project.uid
+                );
+                assert_eq!(
+                    session_start(&project),
+                    problems("SessionStart", &[&refused, NO_COMMAND])
+                );
+            }
+
+            #[test]
+            fn a_session_directory_that_cannot_be_written() {
+                let project = Project::in_repo(COVERAGE, "");
+                let _locked = project.read_only_session();
+                let answer = session_start(&project);
+                let text = context_text(&answer);
+                assert!(
+                    text.starts_with(&format!(
+                        "{INTRO}\n\nerror: cannot use the state of the hook at {}",
+                        project.shown_session()
+                    )),
+                    "{text}"
+                );
+                assert_eq!(text.matches("\n\nerror: ").count(), 1, "{text}");
+            }
+
+            #[test]
+            fn a_subagent_without_a_state_directory_tells_the_user_it_could_not_post() {
+                let project = Project::in_repo(COVERAGE, "");
+                let _locked = project.read_only_session();
+                let answer = subagent_start(&project);
+                let text = context_text(&answer);
+                assert!(
+                    text.starts_with(&format!(
+                        "{INTRO}\n\nerror: cannot use the state of the hook at {}/",
+                        project.shown_session()
+                    )),
+                    "{text}"
+                );
+                let message = answer.system_message.as_deref().expect("a system message");
+                assert!(
+                    message.contains(&format!(
+                        "\n\nexcuse: cannot use the state of the hook at {}/mailbox\n  caused by: ",
+                        project.shown_session()
+                    )),
+                    "{message}"
+                );
+            }
+        }
+
+        mod invalid_input {
+            use super::*;
+
+            fn invalid(cause: &str) -> String {
+                format!("error: invalid input from Claude Code\n  caused by: {cause}")
+            }
+
+            fn only_told(problems: &[&str]) -> VerifyAnswer {
+                VerifyAnswer {
+                    context: None,
+                    system_message: Some(user_text(problems)),
+                }
+            }
+
+            #[test]
+            fn without_an_event_the_user_alone_is_told() {
+                let project = Project::in_repo(COVERAGE, "");
+                let answer = verify_with(&options(&project), r#"{"session_id":"abc"}"#);
+                assert_eq!(answer, only_told(&[&invalid("no hook_event_name string")]));
+                assert_eq!(project.messages(), Vec::<String>::new());
+            }
+
+            #[test]
+            fn the_other_problems_are_still_reported() {
+                let project = outside_a_repository(WITHOUT_COMMAND);
+                let answer = verify_with(
+                    &options(&project),
+                    r#"{"session_id":"abc","hook_event_name":null}"#,
+                );
+                assert_eq!(
+                    answer,
+                    only_told(&[
+                        &invalid("no hook_event_name string"),
+                        NOT_A_REPOSITORY,
+                        NO_COMMAND
+                    ])
+                );
+            }
+
+            #[test]
+            fn an_invalid_session_id_skips_the_state() {
+                let project = Project::in_repo(COVERAGE, "");
+                let answer = verify_with(
+                    &options(&project),
+                    r#"{"session_id":"../x","hook_event_name":"SessionStart"}"#,
+                );
+                assert_eq!(
+                    answer,
+                    only_told(&[&invalid(
+                        "session_id must be 1 to 128 ASCII letters, digits, - or _"
+                    )])
+                );
+                assert!(!fs::exists(project.root()).expect("looking"));
+            }
+
+            #[test]
+            fn each_invalid_field_is_a_problem() {
+                let project = Project::in_repo(COVERAGE, "");
+                let answer =
+                    verify_with(&options(&project), r#"{"session_id":"a b","agent_id":5}"#);
+                assert_eq!(
+                    answer,
+                    only_told(&[
+                        &invalid("session_id must be 1 to 128 ASCII letters, digits, - or _"),
+                        &invalid("agent_id must be 1 to 128 ASCII letters, digits, - or _"),
+                        &invalid("no hook_event_name string"),
+                    ])
+                );
+            }
+
+            #[test]
+            fn an_invalid_agent_id() {
+                let project = Project::in_repo(COVERAGE, "");
+                let answer = verify_with(
+                    &options(&project),
+                    r#"{"session_id":"abc","agent_id":"a/b","hook_event_name":"SubagentStart"}"#,
+                );
+                assert_eq!(
+                    answer,
+                    only_told(&[&invalid(
+                        "agent_id must be 1 to 128 ASCII letters, digits, - or _"
+                    )])
+                );
+                assert_eq!(project.messages(), Vec::<String>::new());
+            }
+
+            #[test]
+            fn input_that_is_not_json() {
+                let project = Project::in_repo(COVERAGE, "");
+                let answer = verify_with(&options(&project), "not json");
+                assert_eq!(
+                    answer,
+                    only_told(&[&invalid(&format!("not JSON: {}", json_error(b"not json")))])
+                );
+            }
+        }
+    }
 }

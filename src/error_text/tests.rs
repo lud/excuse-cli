@@ -1256,3 +1256,15 @@ mod hook_errors {
         );
     }
 }
+
+mod not_a_git_repository {
+    use super::*;
+
+    #[test]
+    fn text_has_no_cause() {
+        assert_eq!(
+            render_error(&Error::NotAGitRepository, CWD),
+            "error: not in a git repository: excuse hooks check nothing outside one\n"
+        );
+    }
+}

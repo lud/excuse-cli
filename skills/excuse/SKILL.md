@@ -1,6 +1,6 @@
 ---
 name: excuse
-description: Install and use `excuse`, a coverage waiver tool that checks a coverage report against an excuse file listing the lines deliberately left untested, each with a reason. Use when a project has a `test-excuses.txt` file, when `excuse check` fails, when setting up `excuse` in a project, or when writing code and tests in a project that uses it.
+description: Install and use `excuse`, a coverage waiver tool that checks a coverage report against an excuse file listing the lines deliberately left untested, each with a reason. Use when a project has a `test-excuses.txt` file, when `excuse check` fails, when setting up `excuse` or its Claude Code hooks in a project, or when writing code and tests in a project that uses it.
 ---
 
 # excuse
@@ -8,7 +8,8 @@ description: Install and use `excuse`, a coverage waiver tool that checks a cove
 `excuse` does not compute coverage. It reads the report written by the project's coverage
 tool and checks it against `test-excuses.txt`, which lists the lines deliberately left
 untested, each with a reason. Tested lines plus excused lines must account for all the
-code. To install `excuse` or set it up in a project, read [install.md](install.md).
+code. To install `excuse` or set it up in a project, read [install.md](install.md). To run
+the check whenever a Claude Code agent hands over its work, read [claude-code.md](claude-code.md).
 
 Every line of code is there because a test needs it. An excuse is the rare exception, for
 code that must exist and that no test can reach.

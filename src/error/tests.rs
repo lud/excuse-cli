@@ -990,3 +990,31 @@ mod hook_errors {
         );
     }
 }
+
+mod not_a_git_repository {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn code_and_message() {
+        let error = Error::NotAGitRepository;
+        assert_eq!(error.code(), "not_a_git_repository");
+        assert_eq!(
+            error.to_string(),
+            "not in a git repository: excuse hooks check nothing outside one"
+        );
+        assert!(error.source().is_none());
+    }
+
+    #[test]
+    fn json_has_empty_details() {
+        assert_eq!(
+            serde_json::to_value(Error::NotAGitRepository).expect("encoding"),
+            json!({
+                "code": "not_a_git_repository",
+                "message": "not in a git repository: excuse hooks check nothing outside one",
+                "details": {},
+            })
+        );
+    }
+}

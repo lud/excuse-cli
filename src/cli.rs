@@ -11,7 +11,7 @@ use crate::check::{CheckOptions, check};
 use crate::check_text::render_check;
 use crate::claude_code_hook::{
     CheckHookAnswer, CheckHookOptions, HookEvent, MaxBlocks, OnError, OnUnchanged, ReceiveOptions,
-    ReceiveResponse, check_hook, receive, system_message,
+    ReceiveResponse, VerifyAnswer, VerifyOptions, check_hook, receive, system_message, verify,
 };
 use crate::coverage_format::CoverageFormat;
 use crate::error::Error;
@@ -191,6 +191,8 @@ enum ClaudeCodeCommand {
     },
     #[command(about = "Give the agent the messages left for it")]
     Receive,
+    #[command(about = "Check that the hook can work in this project, without running the check")]
+    Verify,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -425,6 +427,10 @@ where
         } => {
             // SAFETY: getuid has no precondition and cannot fail.
             let uid = unsafe { libc::getuid() };
+            // `--format` is ignored by hooks, so the warnings are always written.
+            let mut warn = |warning| {
+                let _ = writeln!(shared_stderr.borrow_mut(), "warning: {warning}");
+            };
             let answer = match command {
                 ClaudeCodeCommand::Check {
                     max_blocks,
@@ -449,10 +455,6 @@ where
                         },
                         tool,
                     };
-                    // `--format` is ignored by hooks, so the warnings are always written.
-                    let mut warn = |warning| {
-                        let _ = writeln!(shared_stderr.borrow_mut(), "warning: {warning}");
-                    };
                     Ok(check_hook_answer(check_hook(&options, stdin, &mut warn)))
                 }
                 ClaudeCodeCommand::Receive => {
@@ -461,6 +463,16 @@ where
                         uid,
                     };
                     receive(&options, stdin).map(receive_answer)
+                }
+                ClaudeCodeCommand::Verify => {
+                    let options = VerifyOptions {
+                        cwd: cwd.clone(),
+                        exfile: cli.exfile,
+                        temp_dir: temp_dir.to_string(),
+                        uid,
+                        git: "git".to_string(),
+                    };
+                    Ok(verify_answer(verify(&options, stdin, &mut warn)))
                 }
             };
             return answer_hook(answer, &cwd, stdout);
@@ -505,6 +517,23 @@ fn check_hook_answer(answer: CheckHookAnswer) -> Option<serde_json::Value> {
                 );
             }
         }
+    }
+    if let Some(message) = answer.system_message {
+        document.insert("systemMessage".to_string(), message.into());
+    }
+    (!document.is_empty()).then(|| document.into())
+}
+
+fn verify_answer(answer: VerifyAnswer) -> Option<serde_json::Value> {
+    let mut document = serde_json::Map::new();
+    if let Some(context) = answer.context {
+        document.insert(
+            "hookSpecificOutput".to_string(),
+            serde_json::json!({
+                "hookEventName": context.event,
+                "additionalContext": context.text,
+            }),
+        );
     }
     if let Some(message) = answer.system_message {
         document.insert("systemMessage".to_string(), message.into());

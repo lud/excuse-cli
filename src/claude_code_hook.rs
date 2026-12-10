@@ -4,7 +4,7 @@ use std::io::{self, Read};
 use thiserror::Error;
 
 use crate::atomic_write::write_if_changed;
-use crate::check::{CheckOptions, check};
+use crate::check::{CheckOptions, check, load_document};
 use crate::check_text::render_check;
 use crate::error::Error;
 use crate::error_text::render_error;
@@ -15,6 +15,7 @@ use crate::tree_state::read_tree_state;
 use crate::warning::Warning;
 
 const CANNOT_RUN_INTRO: &str = "excuse check --run-coverage could not run, so the coverage of the code is not checked. Fix it if it belongs to the current work, otherwise report it.";
+const VERIFY_INTRO: &str = "excuse hook claude-code check cannot work in this project, so the coverage of the code will not be checked. Fix it if it belongs to the current work, otherwise report it.";
 const PROBLEMS_INTRO: &str = "excuse check found problems in the coverage of the code. Test or remove the uncovered code and fix the entries; excuse only what no test can reach.";
 const REPEATED_PROBLEMS: &str =
     "The working tree did not change since the last check: these are its problems again.";
@@ -84,30 +85,35 @@ fn is_path_segment(id: &str) -> bool {
     (1..=128).contains(&id.len()) && id.bytes().all(allowed)
 }
 
+fn agent_id_of(document: &serde_json::Value) -> Result<Option<String>, HookInputError> {
+    let Some(value) = document.get("agent_id") else {
+        return Ok(None);
+    };
+    let id = value
+        .as_str()
+        .filter(|id| is_path_segment(id))
+        .ok_or(HookInputError::InvalidAgentId)?;
+    Ok(Some(id.to_string()))
+}
+
+fn event_name_of(document: &serde_json::Value) -> Result<&str, HookInputError> {
+    document
+        .get("hook_event_name")
+        .and_then(serde_json::Value::as_str)
+        .ok_or(HookInputError::NoEventName)
+}
+
 // `None`: the input is a call of another tool than `tool`.
 fn parse_check_input(
     document: &serde_json::Value,
     tool: Option<&str>,
 ) -> Result<Option<CheckInput>, HookInputError> {
     let session_id = session_id_of(document)?;
-    let agent_id = match document.get("agent_id") {
-        None => None,
-        Some(value) => Some(
-            value
-                .as_str()
-                .filter(|id| is_path_segment(id))
-                .ok_or(HookInputError::InvalidAgentId)?
-                .to_string(),
-        ),
-    };
-    let event = match document
-        .get("hook_event_name")
-        .and_then(serde_json::Value::as_str)
-    {
-        Some("Stop") => HookEvent::Stop,
-        Some("PreToolUse") => HookEvent::PreToolUse,
-        Some(_) => HookEvent::Other,
-        None => return Err(HookInputError::NoEventName),
+    let agent_id = agent_id_of(document)?;
+    let event = match event_name_of(document)? {
+        "Stop" => HookEvent::Stop,
+        "PreToolUse" => HookEvent::PreToolUse,
+        _ => HookEvent::Other,
     };
     if let Some(tool) = tool {
         let name = document
@@ -605,6 +611,133 @@ fn unusable(path: &str, source: io::Error) -> Error {
         path: path.to_string(),
         source,
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VerifyOptions {
+    pub cwd: String,
+    pub exfile: Option<String>,
+    pub temp_dir: String,
+    pub uid: u32,
+    pub git: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentContext {
+    pub event: String,
+    pub text: String,
+}
+
+// What Claude Code is told: no field set is no answer.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct VerifyAnswer {
+    pub context: Option<AgentContext>,
+    pub system_message: Option<String>,
+}
+
+pub fn verify(
+    options: &VerifyOptions,
+    input: &mut dyn Read,
+    warn: &mut dyn FnMut(Warning),
+) -> VerifyAnswer {
+    let mut problems = Vec::new();
+    let document = match read_document(input) {
+        Ok(document) => Some(document),
+        Err(source) => {
+            problems.push(invalid_input(source));
+            None
+        }
+    };
+    let mut event = None;
+    let mut state = None;
+    let mut is_subagent = false;
+    if let Some(document) = &document {
+        let session_id = session_id_of(document)
+            .map_err(|source| problems.push(invalid_input(source)))
+            .ok();
+        let agent_id = agent_id_of(document)
+            .map_err(|source| problems.push(invalid_input(source)))
+            .ok();
+        let name = event_name_of(document)
+            .map_err(|source| problems.push(invalid_input(source)))
+            .ok();
+        // The input is valid as far as it was read: the answer can name its event.
+        if problems.is_empty() {
+            event = name;
+        }
+        if let (Some(session_id), Some(agent_id)) = (session_id, agent_id) {
+            is_subagent = agent_id.is_some();
+            state = Some((session_id, agent_id));
+        }
+    }
+
+    let mut session = None;
+    if let Some((session_id, agent_id)) = state {
+        match session_dir(&options.temp_dir, options.uid, &session_id) {
+            Ok(dir) => {
+                if let Err(problem) = verify_state(&dir, agent_id.as_deref()) {
+                    problems.push(problem);
+                }
+                session = Some(dir);
+            }
+            Err(problem) => problems.push(problem),
+        }
+    }
+    match read_tree_state(&options.cwd, &options.git) {
+        Ok(Some(_)) => {}
+        Ok(None) => problems.push(Error::NotAGitRepository),
+        Err(problem) => problems.push(problem),
+    }
+    match load_document(&options.cwd, options.exfile.as_deref(), warn) {
+        Ok((_, excuses)) if excuses.frontmatter.config.coverage_command.is_none() => {
+            problems.push(Error::CoverageCommandNotConfigured);
+        }
+        Ok(_) => {}
+        Err(problem) => problems.push(problem),
+    }
+
+    if problems.is_empty() {
+        return VerifyAnswer::default();
+    }
+    let mut messages: Vec<String> = problems
+        .iter()
+        .map(|problem| system_message(problem, &options.cwd))
+        .collect();
+    let context = event.map(|event| {
+        let details: Vec<String> = problems
+            .iter()
+            .map(|problem| error_details(problem, &options.cwd, &[]))
+            .collect();
+        AgentContext {
+            event: event.to_string(),
+            text: format!("{VERIFY_INTRO}\n\n{}", details.join("\n\n")),
+        }
+    });
+    // Claude Code does not show the user the messages of a subagent: the main agent
+    // gets them from the mailbox.
+    if is_subagent
+        && let (Some(context), Some(session)) = (&context, &session)
+        && let Err(failure) = mailbox::post(&format!("{session}/mailbox"), &context.text)
+    {
+        messages.push(system_message(&failure, &options.cwd));
+    }
+    VerifyAnswer {
+        context,
+        system_message: Some(messages.join("\n\n")),
+    }
+}
+
+// A file of its own tries the directory, so that no state of `check` is touched.
+fn verify_state(session: &str, agent_id: Option<&str>) -> Result<(), Error> {
+    let dir = match agent_id {
+        None => session.to_string(),
+        Some(id) => format!("{session}/agents/{id}"),
+    };
+    let probe = format!("{dir}/verify.{}", std::process::id());
+    fs::create_dir_all(&dir)
+        .and_then(|()| fs::File::create_new(&probe))
+        .and_then(|_| fs::remove_file(&probe))
+        .map_err(|source| unusable(&dir, source))
 }
 
 pub fn cannot_run_message(error: &Error, cwd: &str, output: &[u8]) -> String {
