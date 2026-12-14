@@ -1143,12 +1143,25 @@ mod init_errors {
 mod coverage_command_errors {
     use super::*;
 
+    const TAIL: &str = "End of the output of the coverage command:";
+
     fn failed(exit_code: Option<i32>, signal: Option<i32>, source: Option<io::Error>) -> Error {
         Error::CoverageCommandFailed {
             command: "mix coveralls.lcov".to_string(),
             exit_code,
             signal,
             source,
+            output: None,
+        }
+    }
+
+    fn failed_with_output(output: &str) -> Error {
+        Error::CoverageCommandFailed {
+            command: "mix coveralls.lcov".to_string(),
+            exit_code: Some(2),
+            signal: None,
+            source: None,
+            output: Some(output.to_string()),
         }
     }
 
@@ -1191,7 +1204,8 @@ mod coverage_command_errors {
         assert_eq!(
             render_error(
                 &Error::CoverageReportNotUpdated {
-                    path: abs("cover/lcov.info")
+                    path: abs("cover/lcov.info"),
+                    output: None,
                 },
                 CWD
             ),
@@ -1200,11 +1214,74 @@ mod coverage_command_errors {
         assert_eq!(
             render_error(
                 &Error::CoverageReportNotUpdated {
-                    path: "/home/user/cover/lcov.info".to_string()
+                    path: "/home/user/cover/lcov.info".to_string(),
+                    output: None,
                 },
                 CWD
             ),
             "error: the coverage command did not write the coverage report ../cover/lcov.info\n"
+        );
+    }
+
+    #[test]
+    fn failed_with_output_ends_with_it() {
+        assert_eq!(
+            render_error(&failed_with_output("compiling\n1 test failed"), CWD),
+            format!(
+                "error: the coverage command failed with exit code 2\n\n{TAIL}\ncompiling\n1 test failed\n"
+            )
+        );
+    }
+
+    #[test]
+    fn the_output_comes_after_the_causes() {
+        let error = Error::CoverageCommandFailed {
+            command: "mix coveralls.lcov".to_string(),
+            exit_code: None,
+            signal: None,
+            source: Some(io_error()),
+            output: Some("partial".to_string()),
+        };
+        assert_eq!(
+            render_error(&error, CWD),
+            format!(
+                "error: cannot start the coverage command\n  caused by: permission denied\n\n{TAIL}\npartial\n"
+            )
+        );
+    }
+
+    #[test]
+    fn the_output_is_written_as_the_error_carries_it() {
+        let output = "\u{2026} 3 earlier lines left out\n\nindented\n  10%\r100%";
+        assert_eq!(
+            render_error(&failed_with_output(output), CWD),
+            format!("error: the coverage command failed with exit code 2\n\n{TAIL}\n{output}\n")
+        );
+    }
+
+    #[test]
+    fn the_paths_inside_the_output_are_left_as_written() {
+        let output = format!("{CWD}/cover/lcov.info written");
+        assert_eq!(
+            render_error(&failed_with_output(&output), CWD),
+            format!("error: the coverage command failed with exit code 2\n\n{TAIL}\n{output}\n")
+        );
+    }
+
+    #[test]
+    fn report_not_updated_with_output_ends_with_it() {
+        assert_eq!(
+            render_error(
+                &Error::CoverageReportNotUpdated {
+                    path: abs("cover/lcov.info"),
+                    output: Some(format!("written to {}", abs("cover/lcov.info"))),
+                },
+                CWD
+            ),
+            format!(
+                "error: the coverage command did not write the coverage report cover/lcov.info\n\n{TAIL}\nwritten to {}\n",
+                abs("cover/lcov.info")
+            )
         );
     }
 }

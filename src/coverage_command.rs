@@ -4,15 +4,17 @@ use std::process::{Command, ExitStatus, Stdio};
 use std::thread;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use crate::check::Notice;
 use crate::coverage_report::configured_report;
 use crate::error::Error;
 use crate::excuse_frontmatter::Config;
+use crate::output_tail::OutputTail;
 use crate::paths;
 
 pub(crate) fn run_coverage_command(
     root: &str,
     config: &Config,
-    output: &mut dyn Write,
+    notify: &mut dyn FnMut(Notice),
 ) -> Result<(), Error> {
     let (_, report) = configured_report(config)?;
     let command = config
@@ -22,12 +24,17 @@ pub(crate) fn run_coverage_command(
     let report_path = paths::resolve(root, report);
     let modified_before = modification_time(&report_path).ok();
 
+    notify(Notice::CoverageCommandStarted {
+        command: command.to_string(),
+    });
+    let mut tail = OutputTail::new();
     let status =
-        run_shell(root, command, output).map_err(|source| Error::CoverageCommandFailed {
+        run_shell(root, command, &mut tail).map_err(|source| Error::CoverageCommandFailed {
             command: command.to_string(),
             exit_code: None,
             signal: None,
             source: Some(source),
+            output: None,
         })?;
     if !status.success() {
         return Err(Error::CoverageCommandFailed {
@@ -35,6 +42,7 @@ pub(crate) fn run_coverage_command(
             exit_code: status.code(),
             signal: status.signal(),
             source: None,
+            output: tail.finish(),
         });
     }
 
@@ -46,7 +54,10 @@ pub(crate) fn run_coverage_command(
     if updated {
         Ok(())
     } else {
-        Err(Error::CoverageReportNotUpdated { path: report_path })
+        Err(Error::CoverageReportNotUpdated {
+            path: report_path,
+            output: tail.finish(),
+        })
     }
 }
 
@@ -54,7 +65,7 @@ fn modification_time(path: &str) -> io::Result<SystemTime> {
     std::fs::metadata(path)?.modified()
 }
 
-fn run_shell(root: &str, command: &str, output: &mut dyn Write) -> io::Result<ExitStatus> {
+fn run_shell(root: &str, command: &str, output: &mut OutputTail) -> io::Result<ExitStatus> {
     // One pipe for both streams keeps the order of the writes.
     let (reader, writer) = io::pipe()?;
     let mut end_writer = writer.try_clone()?;
@@ -89,7 +100,7 @@ fn end_marker() -> Vec<u8> {
     format!("\0excuse-end-of-command-{}-{nanos}\0", std::process::id()).into_bytes()
 }
 
-fn forward_until(mut reader: PipeReader, marker: &[u8], output: &mut dyn Write) {
+fn forward_until(mut reader: PipeReader, marker: &[u8], output: &mut OutputTail) {
     let mut chunk = [0; 8192];
     let mut pending = Vec::new();
     loop {
@@ -115,7 +126,6 @@ fn forward_until(mut reader: PipeReader, marker: &[u8], output: &mut dyn Write) 
     forward(output, &pending);
 }
 
-// The command keeps running and being read when its output cannot be written.
-fn forward(output: &mut dyn Write, bytes: &[u8]) {
-    let _ = output.write_all(bytes).and_then(|()| output.flush());
+fn forward(output: &mut OutputTail, bytes: &[u8]) {
+    output.push(bytes);
 }

@@ -1,5 +1,3 @@
-use std::io::Write;
-
 use crate::atomic_write::write_if_changed;
 use crate::coverage_command::run_coverage_command;
 use crate::coverage_comparison::{self, CoverageProblem, ExcusedRange};
@@ -12,6 +10,12 @@ use crate::excuse_parser::parse_raw_range;
 use crate::exit_codes::Status;
 use crate::paths;
 use crate::warning::Warning;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Notice {
+    Warning(Warning),
+    CoverageCommandStarted { command: String },
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CheckOptions {
@@ -89,16 +93,18 @@ pub enum CoverageProblemReport {
 
 pub fn check(
     options: &CheckOptions,
-    warn: &mut dyn FnMut(Warning),
-    output: &mut dyn Write,
+    notify: &mut dyn FnMut(Notice),
 ) -> Result<CheckResponse, Error> {
-    let (excuse_path, document) = load_document(&options.cwd, options.exfile.as_deref(), warn)?;
+    let (excuse_path, document) =
+        load_document(&options.cwd, options.exfile.as_deref(), &mut |warning| {
+            notify(Notice::Warning(warning))
+        })?;
     let root = paths::parent_dir(&excuse_path).to_string();
     let cwd = options.cwd.as_str();
 
     let config = &document.frontmatter.config;
     if options.run_coverage {
-        run_coverage_command(&root, config, output)?;
+        run_coverage_command(&root, config, notify)?;
     }
     let coverage = load_coverage(&root, config)?;
     let report_path = paths::resolve(&root, config.report.as_deref().unwrap_or_default());

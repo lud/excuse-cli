@@ -70,9 +70,13 @@ pub enum Error {
         signal: Option<i32>,
         #[source]
         source: Option<std::io::Error>,
+        output: Option<String>,
     },
     #[error("the coverage command did not write the coverage report {path}")]
-    CoverageReportNotUpdated { path: String },
+    CoverageReportNotUpdated {
+        path: String,
+        output: Option<String>,
+    },
     #[error("invalid input from Claude Code")]
     HookInputInvalid {
         #[source]
@@ -285,15 +289,22 @@ impl serde::Serialize for Details<'_> {
                 exit_code,
                 signal,
                 source,
+                output,
             } => {
-                let mut state = serializer.serialize_struct("Details", 4)?;
+                let mut state = serializer.serialize_struct("Details", 5)?;
                 state.serialize_field("command", command)?;
                 state.serialize_field("exit_code", exit_code)?;
                 state.serialize_field("signal", signal)?;
                 state.serialize_field("cause", &source.as_ref().map(ToString::to_string))?;
+                state.serialize_field("output", output)?;
                 state.end()
             }
-            Error::CoverageReportNotUpdated { path } => path_only(serializer, path),
+            Error::CoverageReportNotUpdated { path, output } => {
+                let mut state = serializer.serialize_struct("Details", 2)?;
+                state.serialize_field("path", path)?;
+                state.serialize_field("output", output)?;
+                state.end()
+            }
             Error::HookStateUnusable { path, source } => path_and_cause(serializer, path, source),
             Error::GitUnavailable { source } => cause_only(serializer, source),
             Error::HookInputInvalid { source } => cause_only(serializer, source),

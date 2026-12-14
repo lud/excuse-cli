@@ -6,7 +6,6 @@ use crate::excuse_document::DocumentError;
 use crate::excuse_hasher;
 use crate::paths::DiscoveryError;
 use crate::test_support::{Locked, TestDir};
-use std::io;
 
 // Hashes of known blocks, established in the hasher tests.
 const A: &str = "e6c632b61e96"; // the line `a`
@@ -40,11 +39,10 @@ fn options(cwd: &str) -> CheckOptions {
 
 fn run_with(options: &CheckOptions) -> (Result<CheckResponse, Error>, Vec<Warning>) {
     let mut warnings = Vec::new();
-    let result = check(
-        options,
-        &mut |warning| warnings.push(warning),
-        &mut io::sink(),
-    );
+    let result = check(options, &mut |notice| match notice {
+        Notice::Warning(warning) => warnings.push(warning),
+        other => panic!("unexpected notice {other:?}"),
+    });
     (result, warnings)
 }
 
@@ -1155,7 +1153,10 @@ mod run_coverage {
     const WRITE_REPORT: &str = "mkdir -p cover && cp lcov.src cover/lcov.info";
 
     fn frontmatter(command: &str) -> String {
-        let escaped = command.replace('\\', "\\\\").replace('"', "\\\"");
+        let escaped = command
+            .replace('\\', "\\\\")
+            .replace('"', "\\\"")
+            .replace('\n', "\\n");
         format!(
             "+++\nversion = 1\nformat = \"lcov\"\nreport = \"cover/lcov.info\"\ncoverage_command = \"{escaped}\"\n+++\n"
         )
@@ -1193,22 +1194,19 @@ mod run_coverage {
 
     struct Run {
         result: Result<CheckResponse, Error>,
-        output: Vec<u8>,
+        notices: Vec<Notice>,
     }
 
     fn run_coverage(options: &CheckOptions) -> Run {
-        let mut output = Vec::new();
-        let result = check(options, &mut |_| {}, &mut output);
-        Run { result, output }
+        let mut notices = Vec::new();
+        let result = check(options, &mut |notice| notices.push(notice));
+        Run { result, notices }
     }
 
     fn response_of(run: Run) -> CheckResponse {
         match run.result {
             Ok(response) => response,
-            Err(err) => panic!(
-                "check failed: {err:?}, output: {}",
-                String::from_utf8_lossy(&run.output)
-            ),
+            Err(err) => panic!("check failed: {err:?}"),
         }
     }
 
@@ -1219,32 +1217,59 @@ mod run_coverage {
         }
     }
 
+    fn started(command: &str) -> Notice {
+        Notice::CoverageCommandStarted {
+            command: command.to_string(),
+        }
+    }
+
     fn exists(path: &str) -> bool {
         fs::exists(path).expect("looking at the path")
     }
 
-    fn assert_failed(error: Error, exit_code: Option<i32>, signal: Option<i32>, command: &str) {
+    // Returns the end of the output the error carries.
+    fn assert_failed(
+        error: Error,
+        exit_code: Option<i32>,
+        signal: Option<i32>,
+        command: &str,
+    ) -> Option<String> {
         match error {
             Error::CoverageCommandFailed {
                 command: reported,
                 exit_code: reported_code,
                 signal: reported_signal,
                 source,
+                output,
             } => {
                 assert_eq!(reported, command);
                 assert_eq!(reported_code, exit_code, "exit code of {command:?}");
                 assert_eq!(reported_signal, signal, "signal of {command:?}");
                 assert!(source.is_none(), "{source:?}");
+                output
             }
             other => panic!("expected a failed command, got {other:?}"),
         }
     }
 
-    fn assert_not_updated(error: Error, path: &str) {
+    // Returns the end of the output the error carries.
+    fn assert_not_updated(error: Error, path: &str) -> Option<String> {
         match error {
-            Error::CoverageReportNotUpdated { path: reported } => assert_eq!(reported, path),
+            Error::CoverageReportNotUpdated {
+                path: reported,
+                output,
+            } => {
+                assert_eq!(reported, path);
+                output
+            }
             other => panic!("expected a report not updated, got {other:?}"),
         }
+    }
+
+    fn failed_output(command: &str, exit_code: i32) -> Option<String> {
+        let tmp = coverage_project(command);
+        let run = run_coverage(&coverage_options(&tmp.path("proj")));
+        assert_failed(error_of(run), Some(exit_code), None, command)
     }
 
     mod running {
@@ -1289,7 +1314,7 @@ mod run_coverage {
                 ..coverage_options(&tmp.path("proj"))
             };
             let run = run_coverage(&options);
-            assert!(run.output.is_empty());
+            assert_eq!(run.notices, vec![]);
             response_of(run);
             assert!(!exists(&tmp.path("proj/ran")));
         }
@@ -1344,6 +1369,15 @@ mod run_coverage {
         }
 
         #[test]
+        fn a_command_writing_megabytes() {
+            let command = format!(
+                "head -c 1048576 /dev/zero; head -c 1048576 /dev/zero >&2; seq 1 100000; {WRITE_REPORT}"
+            );
+            let tmp = coverage_project(&command);
+            response_of(run_coverage(&coverage_options(&tmp.path("proj"))));
+        }
+
+        #[test]
         fn processes_left_running_are_not_waited_for() {
             let command = format!("echo before; sleep 10 & {WRITE_REPORT}; echo after");
             let tmp = coverage_project(&command);
@@ -1354,7 +1388,120 @@ mod run_coverage {
                 "check waited {:?}",
                 start.elapsed()
             );
-            assert_eq!(run.output, b"before\nafter\n");
+            response_of(run);
+        }
+
+        #[test]
+        fn processes_left_running_by_a_failing_command_are_not_waited_for() {
+            let command = "echo before; sleep 10 & echo after; exit 1";
+            let tmp = coverage_project(command);
+            let start = Instant::now();
+            let run = run_coverage(&coverage_options(&tmp.path("proj")));
+            assert!(
+                start.elapsed() < Duration::from_secs(5),
+                "check waited {:?}",
+                start.elapsed()
+            );
+            assert_eq!(
+                assert_failed(error_of(run), Some(1), None, command),
+                Some("before\nafter".to_string())
+            );
+        }
+    }
+
+    mod notices {
+        use super::*;
+
+        #[test]
+        fn the_start_of_the_command_is_notified() {
+            let tmp = coverage_project(WRITE_REPORT);
+            let run = run_coverage(&coverage_options(&tmp.path("proj")));
+            assert_eq!(run.notices, vec![started(WRITE_REPORT)]);
+            response_of(run);
+        }
+
+        #[test]
+        fn the_start_of_a_failing_command_is_notified() {
+            let tmp = coverage_project("exit 3");
+            let run = run_coverage(&coverage_options(&tmp.path("proj")));
+            assert_eq!(run.notices, vec![started("exit 3")]);
+            assert_failed(error_of(run), Some(3), None, "exit 3");
+        }
+
+        #[test]
+        fn the_start_is_notified_before_the_command_runs() {
+            let command = format!("touch ran; {WRITE_REPORT}");
+            let tmp = coverage_project(&command);
+            let marker = tmp.path("proj/ran");
+            let mut ran_before_a_notice = Vec::new();
+            let result = check(&coverage_options(&tmp.path("proj")), &mut |notice| {
+                ran_before_a_notice.push((notice, exists(&marker)))
+            });
+            result.expect("a check");
+            assert_eq!(ran_before_a_notice, vec![(started(&command), false)]);
+            assert!(exists(&marker));
+        }
+
+        #[test]
+        fn a_command_spanning_lines_is_notified_as_written() {
+            let command = format!("echo one\n{WRITE_REPORT}");
+            let tmp = coverage_project(&command);
+            let run = run_coverage(&coverage_options(&tmp.path("proj")));
+            assert_eq!(run.notices, vec![started(&command)]);
+            response_of(run);
+        }
+
+        #[test]
+        fn warnings_come_before_the_start() {
+            let tmp = coverage_project("touch ran; exit 1");
+            tmp.file(
+                "proj/test-excuses.txt",
+                "+++\nversion = 1\nformat = \"lcov\"\nreport = \"cover/lcov.info\"\n\
+                 coverage_command = \"touch ran; exit 1\"\nfoo = 1\n+++\n",
+            );
+            let marker = tmp.path("proj/ran");
+            let mut ran_before_a_notice = Vec::new();
+            let result = check(&coverage_options(&tmp.path("proj")), &mut |notice| {
+                ran_before_a_notice.push((notice, exists(&marker)))
+            });
+            assert_failed(
+                result.expect_err("a failed command"),
+                Some(1),
+                None,
+                "touch ran; exit 1",
+            );
+            assert_eq!(
+                ran_before_a_notice,
+                vec![
+                    (
+                        Notice::Warning(Warning::UnknownFrontmatterKey {
+                            key: "foo".to_string()
+                        }),
+                        false
+                    ),
+                    (started("touch ran; exit 1"), false),
+                ]
+            );
+            assert!(exists(&marker));
+        }
+
+        #[test]
+        fn a_check_without_the_option_only_sends_warnings() {
+            let tmp = project("");
+            tmp.file(
+                "proj/test-excuses.txt",
+                "+++\nversion = 1\nformat = \"lcov\"\nreport = \"cover/lcov.info\"\nfoo = 1\n+++\n",
+            );
+            let run = run_coverage(&CheckOptions {
+                run_coverage: false,
+                ..coverage_options(&tmp.path("proj"))
+            });
+            assert_eq!(
+                run.notices,
+                vec![Notice::Warning(Warning::UnknownFrontmatterKey {
+                    key: "foo".to_string()
+                })]
+            );
             response_of(run);
         }
     }
@@ -1363,51 +1510,114 @@ mod run_coverage {
         use super::*;
 
         #[test]
+        fn a_failing_command_carries_the_end_of_its_output() {
+            assert_eq!(
+                failed_output("echo 1 test failed; echo details >&2; exit 1", 1),
+                Some("1 test failed\ndetails".to_string())
+            );
+        }
+
+        #[test]
         fn stdout_and_stderr_in_the_order_they_are_written() {
-            let command = format!("echo out; echo err >&2; echo out2; {WRITE_REPORT}");
-            let tmp = coverage_project(&command);
-            let run = run_coverage(&coverage_options(&tmp.path("proj")));
-            assert_eq!(run.output, b"out\nerr\nout2\n");
-            response_of(run);
+            assert_eq!(
+                failed_output("echo out; echo err >&2; echo out2; exit 1", 1),
+                Some("out\nerr\nout2".to_string())
+            );
         }
 
         #[test]
-        fn a_silent_command_writes_nothing() {
-            let tmp = coverage_project(WRITE_REPORT);
-            let run = run_coverage(&coverage_options(&tmp.path("proj")));
-            assert!(run.output.is_empty());
-            response_of(run);
+        fn a_silent_command_has_no_output() {
+            assert_eq!(failed_output("exit 1", 1), None);
         }
 
         #[test]
-        fn bytes_that_are_not_utf8_are_kept() {
-            let tmp = coverage_project(&format!("printf '\\377\\376\\n'; {WRITE_REPORT}"));
-            let run = run_coverage(&coverage_options(&tmp.path("proj")));
-            assert_eq!(run.output, [0xff, 0xfe, b'\n']);
-            response_of(run);
+        fn an_output_of_empty_lines_is_no_output() {
+            assert_eq!(failed_output("echo; echo; exit 1", 1), None);
         }
 
         #[test]
-        fn large_output_on_both_streams() {
-            let command =
-                format!("head -c 1048576 /dev/zero; head -c 1048576 /dev/zero >&2; {WRITE_REPORT}");
-            let tmp = coverage_project(&command);
-            let run = run_coverage(&coverage_options(&tmp.path("proj")));
-            assert_eq!(run.output.len(), 2 * 1_048_576);
-            assert!(run.output.iter().all(|&byte| byte == 0));
-            response_of(run);
+        fn only_the_last_twenty_lines_are_kept() {
+            let kept: Vec<String> = (101..=120).map(|n| n.to_string()).collect();
+            assert_eq!(
+                failed_output("seq 1 120; exit 2", 2),
+                Some(format!(
+                    "\u{2026} 100 earlier lines left out\n{}",
+                    kept.join("\n")
+                ))
+            );
         }
 
         #[test]
-        fn output_of_a_failing_command() {
-            let tmp = coverage_project("echo 1 test failed; echo details >&2; exit 1");
+        fn megabytes_on_both_streams_are_cut_to_their_end() {
+            let output = failed_output(
+                "head -c 1048576 /dev/zero; head -c 1048576 /dev/zero >&2; exit 1",
+                1,
+            );
+            assert_eq!(
+                output,
+                Some(format!(
+                    "\u{2026} 1 earlier lines left out\n{}",
+                    "\0".repeat(4096)
+                ))
+            );
+        }
+
+        #[test]
+        fn bytes_that_are_not_utf8_are_replaced() {
+            assert_eq!(
+                failed_output("printf '\\377\\376\\n'; exit 1", 1),
+                Some("\u{fffd}\u{fffd}".to_string())
+            );
+        }
+
+        #[test]
+        fn output_without_a_final_newline() {
+            assert_eq!(
+                failed_output("printf 'no final newline'; exit 1", 1),
+                Some("no final newline".to_string())
+            );
+        }
+
+        #[test]
+        fn a_command_killed_by_a_signal_carries_its_output() {
+            let command = "echo dying; kill -9 $$";
+            let tmp = coverage_project(command);
             let run = run_coverage(&coverage_options(&tmp.path("proj")));
-            assert_eq!(run.output, b"1 test failed\ndetails\n");
-            assert_failed(
-                error_of(run),
-                Some(1),
-                None,
-                "echo 1 test failed; echo details >&2; exit 1",
+            assert_eq!(
+                assert_failed(error_of(run), None, Some(9), command),
+                Some("dying".to_string())
+            );
+        }
+
+        #[test]
+        fn output_written_after_the_exit_is_not_kept() {
+            assert_eq!(
+                failed_output("(sleep 2; echo late) & echo early; exit 1", 1),
+                Some("early".to_string())
+            );
+        }
+
+        #[test]
+        fn a_report_not_updated_carries_the_end_of_the_output() {
+            let tmp = coverage_project("echo coverage written to other/lcov.info");
+            let run = run_coverage(&coverage_options(&tmp.path("proj")));
+            assert_eq!(
+                assert_not_updated(error_of(run), &tmp.path("proj/cover/lcov.info")),
+                Some("coverage written to other/lcov.info".to_string())
+            );
+        }
+
+        #[test]
+        fn a_report_not_updated_keeps_the_last_twenty_lines() {
+            let tmp = coverage_project("seq 1 21");
+            let run = run_coverage(&coverage_options(&tmp.path("proj")));
+            let kept: Vec<String> = (2..=21).map(|n| n.to_string()).collect();
+            assert_eq!(
+                assert_not_updated(error_of(run), &tmp.path("proj/cover/lcov.info")),
+                Some(format!(
+                    "\u{2026} 1 earlier lines left out\n{}",
+                    kept.join("\n")
+                ))
             );
         }
     }
@@ -1421,7 +1631,10 @@ mod run_coverage {
                 let command = format!("{WRITE_REPORT}; exit {code}");
                 let tmp = coverage_project(&command);
                 let run = run_coverage(&coverage_options(&tmp.path("proj")));
-                assert_failed(error_of(run), Some(code), None, &command);
+                assert_eq!(
+                    assert_failed(error_of(run), Some(code), None, &command),
+                    None
+                );
             }
         }
 
@@ -1429,11 +1642,16 @@ mod run_coverage {
         fn command_not_found() {
             let tmp = coverage_project("excuse-no-such-command-for-tests");
             let run = run_coverage(&coverage_options(&tmp.path("proj")));
-            assert_failed(
+            let output = assert_failed(
                 error_of(run),
                 Some(127),
                 None,
                 "excuse-no-such-command-for-tests",
+            )
+            .expect("the message of sh");
+            assert!(
+                output.contains("excuse-no-such-command-for-tests"),
+                "{output}"
             );
         }
 
@@ -1442,7 +1660,10 @@ mod run_coverage {
             for (command, signal) in [("kill -9 $$", 9), ("kill -TERM $$", 15)] {
                 let tmp = coverage_project(command);
                 let run = run_coverage(&coverage_options(&tmp.path("proj")));
-                assert_failed(error_of(run), None, Some(signal), command);
+                assert_eq!(
+                    assert_failed(error_of(run), None, Some(signal), command),
+                    None
+                );
             }
         }
 
@@ -1464,14 +1685,17 @@ mod run_coverage {
             let tmp = coverage_project("true");
             let report = old_report(&tmp);
             let run = run_coverage(&coverage_options(&tmp.path("proj")));
-            assert_not_updated(error_of(run), &report);
+            assert_eq!(assert_not_updated(error_of(run), &report), None);
         }
 
         #[test]
         fn report_missing_after_the_run() {
             let tmp = coverage_project("true");
             let run = run_coverage(&coverage_options(&tmp.path("proj")));
-            assert_not_updated(error_of(run), &tmp.path("proj/cover/lcov.info"));
+            assert_eq!(
+                assert_not_updated(error_of(run), &tmp.path("proj/cover/lcov.info")),
+                None
+            );
         }
 
         #[test]
@@ -1525,7 +1749,7 @@ mod run_coverage {
         fn coverage_command_not_configured() {
             let tmp = project("");
             let run = run_coverage(&coverage_options(&tmp.path("proj")));
-            assert!(run.output.is_empty());
+            assert_eq!(run.notices, vec![]);
             match error_of(run) {
                 Error::CoverageCommandNotConfigured => {}
                 other => panic!("expected no coverage command, got {other:?}"),
@@ -1539,7 +1763,9 @@ mod run_coverage {
                 "proj/test-excuses.txt",
                 "+++\nversion = 1\nformat = \"lcov\"\ncoverage_command = \"touch ran\"\n+++\n",
             );
-            match error_of(run_coverage(&coverage_options(&tmp.path("proj")))) {
+            let run = run_coverage(&coverage_options(&tmp.path("proj")));
+            assert_eq!(run.notices, vec![]);
+            match error_of(run) {
                 Error::Report(ReportError::NotConfigured {
                     missing_format: false,
                     missing_report: true,
@@ -1579,45 +1805,13 @@ mod run_coverage {
                 "proj/test-excuses.txt",
                 format!("{}not an entry\n", frontmatter("touch ran")),
             );
-            match error_of(run_coverage(&coverage_options(&tmp.path("proj")))) {
+            let run = run_coverage(&coverage_options(&tmp.path("proj")));
+            assert_eq!(run.notices, vec![]);
+            match error_of(run) {
                 Error::ExcuseFileInvalid { .. } => {}
                 other => panic!("expected an invalid excuse file, got {other:?}"),
             }
             assert!(!exists(&tmp.path("proj/ran")));
-        }
-
-        #[test]
-        fn warnings_are_sent_before_the_command_runs() {
-            let tmp = coverage_project("touch ran; exit 1");
-            tmp.file(
-                "proj/test-excuses.txt",
-                "+++\nversion = 1\nformat = \"lcov\"\nreport = \"cover/lcov.info\"\n\
-                 coverage_command = \"touch ran; exit 1\"\nfoo = 1\n+++\n",
-            );
-            let marker = tmp.path("proj/ran");
-            let mut ran_before_a_warning = Vec::new();
-            let mut output = Vec::new();
-            let result = check(
-                &coverage_options(&tmp.path("proj")),
-                &mut |warning| ran_before_a_warning.push((warning, exists(&marker))),
-                &mut output,
-            );
-            assert_failed(
-                result.expect_err("a failed command"),
-                Some(1),
-                None,
-                "touch ran; exit 1",
-            );
-            assert_eq!(
-                ran_before_a_warning,
-                vec![(
-                    Warning::UnknownFrontmatterKey {
-                        key: "foo".to_string()
-                    },
-                    false
-                )]
-            );
-            assert!(exists(&marker));
         }
     }
 }

@@ -53,7 +53,7 @@ fn core_response(cwd: &str) -> crate::check::CheckResponse {
         exfile: None,
         run_coverage: false,
     };
-    check(&options, &mut |_| {}, &mut std::io::sink()).expect("the core check")
+    check(&options, &mut |_| {}).expect("the core check")
 }
 
 fn json_line(text: &str) -> Value {
@@ -3400,6 +3400,7 @@ mod check_run_coverage {
     use super::*;
 
     const WRITE_REPORT: &str = "mkdir -p cover && cp lcov.src cover/lcov.info";
+    const TAIL: &str = "End of the output of the coverage command:";
 
     fn frontmatter(command: &str) -> String {
         format!(
@@ -3415,27 +3416,32 @@ mod check_run_coverage {
         tmp
     }
 
+    fn start_line(command: &str) -> String {
+        format!("running the coverage command: {command}\n")
+    }
+
     fn exists(path: &str) -> bool {
         std::fs::exists(path).expect("looking at the path")
     }
 
     #[test]
-    fn text_output_goes_to_stdout_and_the_command_output_to_stderr() {
-        let tmp = coverage_project(&format!("echo running tests; {WRITE_REPORT}"));
+    fn text_output_goes_to_stdout_and_the_start_line_to_stderr() {
+        let command = format!("echo running tests; {WRITE_REPORT}");
+        let tmp = coverage_project(&command);
         let cwd = tmp.path("proj");
         let output = excuse(&cwd, &["check", "--run-coverage"]);
         assert_eq!(output.code, PROBLEMS_FOUND, "{}", output.stderr);
-        assert_eq!(output.stderr, "running tests\n");
+        assert_eq!(output.stderr, start_line(&command));
         assert_eq!(output.stdout, render_check(&core_response(&cwd)));
     }
 
     #[test]
-    fn json_output_goes_to_stdout_and_the_command_output_to_stderr() {
+    fn json_output_goes_to_stdout_and_stderr_stays_empty() {
         let tmp = coverage_project(&format!("echo running tests; {WRITE_REPORT}"));
         let cwd = tmp.path("proj");
         let output = excuse(&cwd, &["--format", "json", "check", "--run-coverage"]);
         assert_eq!(output.code, PROBLEMS_FOUND, "{}", output.stderr);
-        assert_eq!(output.stderr, "running tests\n");
+        assert_eq!(output.stderr, "");
         assert_eq!(
             json_line(&output.stdout),
             serde_json::to_value(core_response(&cwd)).expect("encoding")
@@ -3451,7 +3457,21 @@ mod check_run_coverage {
         );
         let output = excuse(&tmp.path("proj"), &["check", "--run-coverage"]);
         assert_eq!(output.code, OK, "{}", output.stderr);
-        assert_eq!(output.stderr, "");
+        assert_eq!(output.stderr, start_line(WRITE_REPORT));
+    }
+
+    #[test]
+    fn a_command_spanning_lines_is_printed_as_written() {
+        let tmp = coverage_project("true\\nexit 4");
+        let output = excuse(&tmp.path("proj"), &["check", "--run-coverage"]);
+        assert_eq!(output.code, CANNOT_RUN);
+        assert_eq!(
+            output.stderr,
+            format!(
+                "{}error: the coverage command failed with exit code 4\n",
+                start_line("true\nexit 4")
+            )
+        );
     }
 
     #[test]
@@ -3462,12 +3482,45 @@ mod check_run_coverage {
         assert_eq!(output.stdout, "");
         assert_eq!(
             output.stderr,
-            "1 failure\nerror: the coverage command failed with exit code 3\n"
+            format!(
+                "{}error: the coverage command failed with exit code 3\n\n{TAIL}\n1 failure\n",
+                start_line("echo 1 failure; exit 3")
+            )
         );
     }
 
     #[test]
-    fn failing_command_in_json_ends_stderr_with_the_error() {
+    fn failing_command_without_output_in_text() {
+        let tmp = coverage_project("exit 3");
+        let output = excuse(&tmp.path("proj"), &["check", "--run-coverage"]);
+        assert_eq!(output.code, CANNOT_RUN);
+        assert_eq!(
+            output.stderr,
+            format!(
+                "{}error: the coverage command failed with exit code 3\n",
+                start_line("exit 3")
+            )
+        );
+    }
+
+    #[test]
+    fn only_the_end_of_the_output_is_printed() {
+        let tmp = coverage_project("seq 1 30; exit 1");
+        let output = excuse(&tmp.path("proj"), &["check", "--run-coverage"]);
+        assert_eq!(output.code, CANNOT_RUN);
+        let kept: Vec<String> = (11..=30).map(|n| n.to_string()).collect();
+        assert_eq!(
+            output.stderr,
+            format!(
+                "{}error: the coverage command failed with exit code 1\n\n{TAIL}\n\u{2026} 10 earlier lines left out\n{}\n",
+                start_line("seq 1 30; exit 1"),
+                kept.join("\n")
+            )
+        );
+    }
+
+    #[test]
+    fn failing_command_in_json_is_the_error_alone() {
         let tmp = coverage_project("echo 1 failure; exit 3");
         let output = excuse(
             &tmp.path("proj"),
@@ -3475,13 +3528,8 @@ mod check_run_coverage {
         );
         assert_eq!(output.code, CANNOT_RUN);
         assert_eq!(output.stdout, "");
-        let (command_output, error) = output
-            .stderr
-            .split_once('\n')
-            .expect("the command output, then the error");
-        assert_eq!(command_output, "1 failure");
         assert_eq!(
-            json_line(error),
+            json_line(&output.stderr),
             json!({"error": {
                 "code": "coverage_command_failed",
                 "message": "the coverage command failed with exit code 3",
@@ -3490,27 +3538,32 @@ mod check_run_coverage {
                     "exit_code": 3,
                     "signal": null,
                     "cause": null,
+                    "output": "1 failure",
                 },
             }})
         );
     }
 
     #[test]
-    fn json_error_is_on_its_own_line_after_output_without_a_final_newline() {
+    fn output_without_a_final_newline() {
         let tmp = coverage_project("printf 'no final newline'; exit 1");
+        let output = excuse(&tmp.path("proj"), &["check", "--run-coverage"]);
+        assert_eq!(output.code, CANNOT_RUN);
+        assert_eq!(
+            output.stderr,
+            format!(
+                "{}error: the coverage command failed with exit code 1\n\n{TAIL}\nno final newline\n",
+                start_line("printf 'no final newline'; exit 1")
+            )
+        );
+
         let output = excuse(
             &tmp.path("proj"),
             &["check", "--run-coverage", "--format", "json"],
         );
-        assert_eq!(output.code, CANNOT_RUN);
-        let (command_output, error) = output
-            .stderr
-            .split_once('\n')
-            .expect("the command output, then the error");
-        assert_eq!(command_output, "no final newline");
         assert_eq!(
-            json_line(error)["error"]["code"],
-            json!("coverage_command_failed")
+            json_line(&output.stderr)["error"]["details"]["output"],
+            json!("no final newline")
         );
     }
 
@@ -3533,7 +3586,10 @@ mod check_run_coverage {
         assert_eq!(output.code, CANNOT_RUN);
         assert_eq!(
             output.stderr,
-            "error: the coverage command did not write the coverage report ../cover/lcov.info\n"
+            format!(
+                "{}error: the coverage command did not write the coverage report ../cover/lcov.info\n",
+                start_line("true")
+            )
         );
 
         let output = excuse(
@@ -3548,33 +3604,51 @@ mod check_run_coverage {
                     "the coverage command did not write the coverage report {}",
                     tmp.path("proj/cover/lcov.info")
                 ),
-                "details": {"path": tmp.path("proj/cover/lcov.info")},
+                "details": {"path": tmp.path("proj/cover/lcov.info"), "output": null},
             }})
         );
     }
 
     #[test]
-    fn warnings_come_before_the_command_output() {
+    fn report_not_updated_prints_the_end_of_the_output() {
+        let tmp = coverage_project("echo coverage written to other/lcov.info");
+        let output = excuse(&tmp.path("proj"), &["check", "--run-coverage"]);
+        assert_eq!(output.code, CANNOT_RUN);
+        assert_eq!(
+            output.stderr,
+            format!(
+                "{}error: the coverage command did not write the coverage report cover/lcov.info\n\n{TAIL}\ncoverage written to other/lcov.info\n",
+                start_line("echo coverage written to other/lcov.info")
+            )
+        );
+    }
+
+    #[test]
+    fn warnings_come_before_the_start_line() {
+        let command = format!("echo running tests; {WRITE_REPORT}");
         let tmp = coverage_project(WRITE_REPORT);
         tmp.file(
             "proj/test-excuses.txt",
             format!(
                 "+++\nversion = 1\nformat = \"lcov\"\nreport = \"cover/lcov.info\"\n\
-                 coverage_command = \"echo running tests; {WRITE_REPORT}\"\nfoo = 1\n+++\n"
+                 coverage_command = \"{command}\"\nfoo = 1\n+++\n"
             ),
         );
         let output = excuse(&tmp.path("proj"), &["check", "--run-coverage"]);
         assert_eq!(output.code, PROBLEMS_FOUND, "{}", output.stderr);
         assert_eq!(
             output.stderr,
-            "warning: unknown key `foo` in the frontmatter of the excuse file\nrunning tests\n"
+            format!(
+                "warning: unknown key `foo` in the frontmatter of the excuse file\n{}",
+                start_line(&command)
+            )
         );
 
         let output = excuse(
             &tmp.path("proj"),
             &["check", "--run-coverage", "--format", "json"],
         );
-        assert_eq!(output.stderr, "running tests\n");
+        assert_eq!(output.stderr, "");
     }
 
     #[test]

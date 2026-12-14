@@ -53,6 +53,19 @@ pub fn render_error(error: &Error, cwd: &str) -> String {
             cause = source.source();
         }
     }
+    if let Error::CoverageCommandFailed {
+        output: Some(output),
+        ..
+    }
+    | Error::CoverageReportNotUpdated {
+        output: Some(output),
+        ..
+    } = error
+    {
+        text.push_str(&format!(
+            "\nEnd of the output of the coverage command:\n{output}\n"
+        ));
+    }
     text
 }
 
@@ -77,7 +90,7 @@ fn error_path(error: &Error) -> Option<&str> {
         | Error::Report(ReportError::SourceUnreadable { path, .. })
         | Error::Report(ReportError::LineZero { path })
         | Error::Source(EntryCheckError::Unreadable { path, .. })
-        | Error::CoverageReportNotUpdated { path }
+        | Error::CoverageReportNotUpdated { path, .. }
         | Error::HookStateUnusable { path, .. } => Some(path),
         Error::Report(ReportError::NotConfigured { .. })
         | Error::CurrentDirUnavailable

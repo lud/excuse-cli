@@ -390,23 +390,27 @@ mod cannot_run_message_text {
     const CWD: &str = "/home/user/proj";
     const TAIL: &str = "End of the output of the coverage command:";
 
-    fn failed(exit_code: i32) -> Error {
+    fn failed(exit_code: i32, output: Option<&str>) -> Error {
         Error::CoverageCommandFailed {
             command: "mix test".to_string(),
             exit_code: Some(exit_code),
             signal: None,
             source: None,
+            output: output.map(str::to_string),
         }
     }
 
-    fn numbered(count: usize) -> String {
-        (1..=count).map(|n| format!("line {n}\n")).collect()
+    fn not_updated(output: Option<&str>) -> Error {
+        Error::CoverageReportNotUpdated {
+            path: format!("{CWD}/cover/lcov.info"),
+            output: output.map(str::to_string),
+        }
     }
 
     #[test]
     fn an_error_without_output() {
         assert_eq!(
-            cannot_run_message(&Error::CoverageCommandNotConfigured, CWD, b""),
+            cannot_run_message(&Error::CoverageCommandNotConfigured, CWD),
             format!(
                 "{CANNOT_RUN_INTRO}\n\nerror: the excuse file does not configure a coverage command, add coverage_command to its frontmatter"
             )
@@ -422,7 +426,6 @@ mod cannot_run_message_text {
                     source: io::Error::new(io::ErrorKind::PermissionDenied, "permission denied"),
                 },
                 CWD,
-                b""
             ),
             format!(
                 "{CANNOT_RUN_INTRO}\n\nerror: cannot read the excuse file test-excuses.txt\n  caused by: permission denied"
@@ -433,7 +436,7 @@ mod cannot_run_message_text {
     #[test]
     fn a_failed_command_gives_the_end_of_its_output() {
         assert_eq!(
-            cannot_run_message(&failed(2), CWD, b"compiling\ntest failed: a_test\n"),
+            cannot_run_message(&failed(2, Some("compiling\ntest failed: a_test")), CWD),
             format!(
                 "{CANNOT_RUN_INTRO}\n\nerror: the coverage command failed with exit code 2\n\n{TAIL}\ncompiling\ntest failed: a_test"
             )
@@ -441,149 +444,39 @@ mod cannot_run_message_text {
     }
 
     #[test]
-    fn a_failed_command_that_wrote_nothing_has_no_output_section() {
+    fn a_failed_command_without_output_has_no_output_section() {
         assert_eq!(
-            cannot_run_message(&failed(2), CWD, b""),
+            cannot_run_message(&failed(2, None), CWD),
             format!("{CANNOT_RUN_INTRO}\n\nerror: the coverage command failed with exit code 2")
         );
     }
 
     #[test]
-    fn other_errors_leave_the_output_out() {
-        let error = Error::CoverageReportNotUpdated {
-            path: format!("{CWD}/cover/lcov.info"),
-        };
+    fn the_output_is_given_as_the_error_carries_it() {
+        let output = "\u{2026} 100 earlier lines left out\nlast line";
         assert_eq!(
-            cannot_run_message(&error, CWD, b"some output\n"),
+            cannot_run_message(&failed(1, Some(output)), CWD),
+            format!(
+                "{CANNOT_RUN_INTRO}\n\nerror: the coverage command failed with exit code 1\n\n{TAIL}\n{output}"
+            )
+        );
+    }
+
+    #[test]
+    fn a_report_not_updated_gives_the_end_of_the_output() {
+        assert_eq!(
+            cannot_run_message(
+                &not_updated(Some("coverage written to other/lcov.info")),
+                CWD
+            ),
+            format!(
+                "{CANNOT_RUN_INTRO}\n\nerror: the coverage command did not write the coverage report cover/lcov.info\n\n{TAIL}\ncoverage written to other/lcov.info"
+            )
+        );
+        assert_eq!(
+            cannot_run_message(&not_updated(None), CWD),
             format!(
                 "{CANNOT_RUN_INTRO}\n\nerror: the coverage command did not write the coverage report cover/lcov.info"
-            )
-        );
-    }
-
-    #[test]
-    fn fifty_lines_are_given_whole() {
-        let output = numbered(50);
-        assert_eq!(
-            cannot_run_message(&failed(1), CWD, output.as_bytes()),
-            format!(
-                "{CANNOT_RUN_INTRO}\n\nerror: the coverage command failed with exit code 1\n\n{TAIL}\n{}",
-                output.trim_end()
-            )
-        );
-    }
-
-    #[test]
-    fn one_line_more_is_counted_in_the_plural() {
-        let kept: String = (2..=51).map(|n| format!("line {n}\n")).collect();
-        assert_eq!(
-            cannot_run_message(&failed(1), CWD, numbered(51).as_bytes()),
-            format!(
-                "{CANNOT_RUN_INTRO}\n\nerror: the coverage command failed with exit code 1\n\n{TAIL}\n\u{2026} 1 earlier lines left out\n{}",
-                kept.trim_end()
-            )
-        );
-    }
-
-    #[test]
-    fn only_the_last_fifty_lines_are_kept() {
-        let kept: String = (71..=120).map(|n| format!("line {n}\n")).collect();
-        assert_eq!(
-            cannot_run_message(&failed(1), CWD, numbered(120).as_bytes()),
-            format!(
-                "{CANNOT_RUN_INTRO}\n\nerror: the coverage command failed with exit code 1\n\n{TAIL}\n\u{2026} 70 earlier lines left out\n{}",
-                kept.trim_end()
-            )
-        );
-    }
-
-    #[test]
-    fn a_last_line_without_a_newline_counts() {
-        let mut output = numbered(50);
-        output.push_str("unterminated");
-        let kept: String = (2..=50).map(|n| format!("line {n}\n")).collect();
-        assert_eq!(
-            cannot_run_message(&failed(1), CWD, output.as_bytes()),
-            format!(
-                "{CANNOT_RUN_INTRO}\n\nerror: the coverage command failed with exit code 1\n\n{TAIL}\n\u{2026} 1 earlier lines left out\n{kept}unterminated"
-            )
-        );
-    }
-
-    #[test]
-    fn crlf_line_ends_lose_their_carriage_return() {
-        let mut output = String::new();
-        for n in 1..=51 {
-            output.push_str(&format!("line {n}\r\n"));
-        }
-        let kept: String = (2..=51).map(|n| format!("line {n}\n")).collect();
-        assert_eq!(
-            cannot_run_message(&failed(1), CWD, output.as_bytes()),
-            format!(
-                "{CANNOT_RUN_INTRO}\n\nerror: the coverage command failed with exit code 1\n\n{TAIL}\n\u{2026} 1 earlier lines left out\n{}",
-                kept.trim_end()
-            )
-        );
-    }
-
-    #[test]
-    fn empty_lines_at_the_end_are_removed_before_counting() {
-        let mut output = numbered(50);
-        output.push_str("\n\r\n\n");
-        assert_eq!(
-            cannot_run_message(&failed(1), CWD, output.as_bytes()),
-            format!(
-                "{CANNOT_RUN_INTRO}\n\nerror: the coverage command failed with exit code 1\n\n{TAIL}\n{}",
-                numbered(50).trim_end()
-            )
-        );
-
-        let mut output = numbered(51);
-        output.push_str("\n\n");
-        let kept: String = (2..=51).map(|n| format!("line {n}\n")).collect();
-        assert_eq!(
-            cannot_run_message(&failed(1), CWD, output.as_bytes()),
-            format!(
-                "{CANNOT_RUN_INTRO}\n\nerror: the coverage command failed with exit code 1\n\n{TAIL}\n\u{2026} 1 earlier lines left out\n{}",
-                kept.trim_end()
-            )
-        );
-    }
-
-    #[test]
-    fn empty_lines_inside_the_output_are_kept() {
-        assert_eq!(
-            cannot_run_message(&failed(1), CWD, b"first\n\n\nlast\n"),
-            format!(
-                "{CANNOT_RUN_INTRO}\n\nerror: the coverage command failed with exit code 1\n\n{TAIL}\nfirst\n\n\nlast"
-            )
-        );
-    }
-
-    #[test]
-    fn an_output_of_empty_lines_only_is_no_output() {
-        assert_eq!(
-            cannot_run_message(&failed(1), CWD, b"\n\r\n\n"),
-            format!("{CANNOT_RUN_INTRO}\n\nerror: the coverage command failed with exit code 1")
-        );
-    }
-
-    #[test]
-    fn a_lone_carriage_return_stays_inside_its_line() {
-        assert_eq!(
-            cannot_run_message(&failed(1), CWD, b"10%\r50%\r100%\ndone\n"),
-            format!(
-                "{CANNOT_RUN_INTRO}\n\nerror: the coverage command failed with exit code 1\n\n{TAIL}\n10%\r50%\r100%\ndone"
-            )
-        );
-    }
-
-    #[test]
-    fn bytes_that_are_not_utf8_are_replaced() {
-        assert_eq!(
-            cannot_run_message(&failed(1), CWD, b"caf\xe9 failed\n"),
-            format!(
-                "{CANNOT_RUN_INTRO}\n\nerror: the coverage command failed with exit code 1\n\n{TAIL}\ncaf\u{fffd} failed"
             )
         );
     }
@@ -595,12 +488,25 @@ mod cannot_run_message_text {
             exit_code: None,
             signal: Some(9),
             source: None,
+            output: Some("running".to_string()),
         };
         assert_eq!(
-            cannot_run_message(&error, CWD, b"running\n"),
+            cannot_run_message(&error, CWD),
             format!(
                 "{CANNOT_RUN_INTRO}\n\nerror: the coverage command was killed by signal 9\n\n{TAIL}\nrunning"
             )
+        );
+    }
+
+    #[test]
+    fn the_system_message_leaves_the_output_out() {
+        assert_eq!(
+            system_message(&failed(2, Some("compiling\ntest failed: a_test")), CWD),
+            "excuse: the coverage command failed with exit code 2"
+        );
+        assert_eq!(
+            system_message(&not_updated(Some("coverage written elsewhere")), CWD),
+            "excuse: the coverage command did not write the coverage report cover/lcov.info"
         );
     }
 }
@@ -838,8 +744,7 @@ mod check_command {
                 exfile: None,
                 run_coverage: false,
             };
-            let response =
-                check(&options, &mut |_| {}, &mut io::sink()).expect("checking the project");
+            let response = check(&options, &mut |_| {}).expect("checking the project");
             render_check(&response).trim_end_matches('\n').to_string()
         }
 
@@ -952,6 +857,37 @@ mod check_command {
             let project = Project::in_repo(FAILING, "");
             assert_eq!(project.stop(), told(FAILED_3_MESSAGE));
             assert_eq!(project.messages(), [format!("{ERROR_INTRO}\n\n{FAILED_3}")]);
+        }
+
+        #[test]
+        fn a_report_not_updated_posts_the_end_of_the_output() {
+            let project = Project::in_repo("echo coverage written to other/lcov.info", "");
+            assert_eq!(
+                project.stop(),
+                told(
+                    "excuse: the coverage command did not write the coverage report cover/lcov.info"
+                )
+            );
+            assert_eq!(
+                project.messages(),
+                [format!(
+                    "{ERROR_INTRO}\n\nerror: the coverage command did not write the coverage report cover/lcov.info\n\nEnd of the output of the coverage command:\ncoverage written to other/lcov.info"
+                )]
+            );
+        }
+
+        #[test]
+        fn only_the_end_of_a_long_output_is_posted() {
+            let project = Project::in_repo("seq 1 50; exit 3", "");
+            assert_eq!(project.stop(), told(FAILED_3_MESSAGE));
+            let kept: Vec<String> = (31..=50).map(|n| n.to_string()).collect();
+            assert_eq!(
+                project.messages(),
+                [format!(
+                    "{ERROR_INTRO}\n\nerror: the coverage command failed with exit code 3\n\nEnd of the output of the coverage command:\n\u{2026} 30 earlier lines left out\n{}",
+                    kept.join("\n")
+                )]
+            );
         }
 
         #[test]
@@ -2619,8 +2555,8 @@ mod check_command {
                 exfile: None,
                 run_coverage: false,
             };
-            let error = check(&options, &mut |_| {}, &mut io::sink())
-                .expect_err("an excuse file that cannot be read");
+            let error =
+                check(&options, &mut |_| {}).expect_err("an excuse file that cannot be read");
             render_error(&error, &project.cwd())
                 .trim_end_matches('\n')
                 .to_string()

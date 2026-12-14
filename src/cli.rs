@@ -7,7 +7,7 @@ use clap::{ArgGroup, Parser, Subcommand, ValueEnum};
 
 use crate::add::{AddOptions, add};
 use crate::add_text::render_add;
-use crate::check::{CheckOptions, check};
+use crate::check::{CheckOptions, Notice, check};
 use crate::check_text::render_check;
 use crate::claude_code_hook::{
     CheckHookAnswer, CheckHookOptions, HookEvent, MaxBlocks, OnError, OnUnchanged, ReceiveOptions,
@@ -304,7 +304,7 @@ where
         };
     };
 
-    // Warnings and the output of the coverage command both go to stderr during a check.
+    // Warnings and the start line of the coverage command go to stderr during a check.
     let shared_stderr: RefCell<&mut dyn Write> = RefCell::new(&mut *stderr);
     let mut warn = |warning| {
         if !json {
@@ -318,16 +318,18 @@ where
                 exfile: cli.exfile,
                 run_coverage,
             };
-            let mut output = CommandOutput {
-                stderr: &shared_stderr,
-                mid_line: false,
-            };
-            let result = check(&options, &mut warn, &mut output);
-            // An error starts on its own line, whatever the command wrote last.
-            if result.is_err() && output.mid_line {
-                let _ = writeln!(output);
-            }
-            result.map(|response| {
+            check(&options, &mut |notice| match notice {
+                Notice::Warning(warning) => warn(warning),
+                Notice::CoverageCommandStarted { command } => {
+                    if !json {
+                        let _ = writeln!(
+                            shared_stderr.borrow_mut(),
+                            "running the coverage command: {command}"
+                        );
+                    }
+                }
+            })
+            .map(|response| {
                 (
                     response.status.exit_code(),
                     encode(&response, json, render_check),
@@ -555,25 +557,6 @@ fn answer_hook(
         let _ = writeln!(stdout, "{answer}");
     }
     OK
-}
-
-struct CommandOutput<'a, 'w> {
-    stderr: &'a RefCell<&'w mut dyn Write>,
-    mid_line: bool,
-}
-
-impl Write for CommandOutput<'_, '_> {
-    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        let written = self.stderr.borrow_mut().write(buf)?;
-        self.mid_line = buf[..written]
-            .last()
-            .map_or(self.mid_line, |&last| last != b'\n');
-        Ok(written)
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        self.stderr.borrow_mut().flush()
-    }
 }
 
 fn encode<T: serde::Serialize>(response: &T, json: bool, render: fn(&T) -> String) -> String {

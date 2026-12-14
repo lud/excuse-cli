@@ -662,12 +662,28 @@ mod coverage_command_errors {
             exit_code,
             signal,
             source,
+            output: None,
+        }
+    }
+
+    fn failed_with_output(output: &str) -> Error {
+        Error::CoverageCommandFailed {
+            command: COMMAND.to_string(),
+            exit_code: Some(2),
+            signal: None,
+            source: None,
+            output: Some(output.to_string()),
         }
     }
 
     fn not_updated() -> Error {
+        not_updated_with(None)
+    }
+
+    fn not_updated_with(output: Option<&str>) -> Error {
         Error::CoverageReportNotUpdated {
             path: "/proj/cover/lcov.info".to_string(),
+            output: output.map(str::to_string),
         }
     }
 
@@ -766,7 +782,13 @@ mod coverage_command_errors {
             json!({
                 "code": "coverage_command_failed",
                 "message": "the coverage command failed with exit code 2",
-                "details": {"command": COMMAND, "exit_code": 2, "signal": null, "cause": null},
+                "details": {
+                    "command": COMMAND,
+                    "exit_code": 2,
+                    "signal": null,
+                    "cause": null,
+                    "output": null,
+                },
             })
         );
         assert_eq!(
@@ -774,7 +796,13 @@ mod coverage_command_errors {
             json!({
                 "code": "coverage_command_failed",
                 "message": "the coverage command was killed by signal 9",
-                "details": {"command": COMMAND, "exit_code": null, "signal": 9, "cause": null},
+                "details": {
+                    "command": COMMAND,
+                    "exit_code": null,
+                    "signal": 9,
+                    "cause": null,
+                    "output": null,
+                },
             })
         );
         assert_eq!(
@@ -787,6 +815,25 @@ mod coverage_command_errors {
                     "exit_code": null,
                     "signal": null,
                     "cause": "permission denied",
+                    "output": null,
+                },
+            })
+        );
+    }
+
+    #[test]
+    fn failed_json_carries_the_end_of_the_output() {
+        assert_eq!(
+            serde_json::to_value(failed_with_output("compiling\n1 test failed")).expect("encoding"),
+            json!({
+                "code": "coverage_command_failed",
+                "message": "the coverage command failed with exit code 2",
+                "details": {
+                    "command": COMMAND,
+                    "exit_code": 2,
+                    "signal": null,
+                    "cause": null,
+                    "output": "compiling\n1 test failed",
                 },
             })
         );
@@ -796,8 +843,27 @@ mod coverage_command_errors {
     fn keys_of_a_failure_are_written_in_a_fixed_order() {
         assert_eq!(
             serde_json::to_string(&failed(Some(2), None, None)).expect("encoding"),
-            r#"{"code":"coverage_command_failed","message":"the coverage command failed with exit code 2","details":{"command":"cd .. && mix coveralls.lcov","exit_code":2,"signal":null,"cause":null}}"#
+            r#"{"code":"coverage_command_failed","message":"the coverage command failed with exit code 2","details":{"command":"cd .. && mix coveralls.lcov","exit_code":2,"signal":null,"cause":null,"output":null}}"#
         );
+        assert_eq!(
+            serde_json::to_string(&not_updated_with(Some("done"))).expect("encoding"),
+            r#"{"code":"coverage_report_not_updated","message":"the coverage command did not write the coverage report /proj/cover/lcov.info","details":{"path":"/proj/cover/lcov.info","output":"done"}}"#
+        );
+    }
+
+    #[test]
+    fn output_is_encoded_as_written() {
+        let output = "\u{2026} 3 earlier lines left out\nline \"x\" \\ \u{2713}\r\t\0end";
+        assert_eq!(
+            serde_json::to_value(failed_with_output(output)).expect("encoding")["details"]["output"],
+            json!(output)
+        );
+    }
+
+    #[test]
+    fn the_output_is_no_cause() {
+        assert!(failed_with_output("compiling").source().is_none());
+        assert!(not_updated_with(Some("done")).source().is_none());
     }
 
     #[test]
@@ -807,6 +873,7 @@ mod coverage_command_errors {
             exit_code: Some(1),
             signal: None,
             source: None,
+            output: None,
         };
         assert_eq!(
             serde_json::to_value(error).expect("encoding")["details"]["command"],
@@ -821,7 +888,16 @@ mod coverage_command_errors {
             json!({
                 "code": "coverage_report_not_updated",
                 "message": "the coverage command did not write the coverage report /proj/cover/lcov.info",
-                "details": {"path": "/proj/cover/lcov.info"},
+                "details": {"path": "/proj/cover/lcov.info", "output": null},
+            })
+        );
+        assert_eq!(
+            serde_json::to_value(not_updated_with(Some("coverage written elsewhere")))
+                .expect("encoding"),
+            json!({
+                "code": "coverage_report_not_updated",
+                "message": "the coverage command did not write the coverage report /proj/cover/lcov.info",
+                "details": {"path": "/proj/cover/lcov.info", "output": "coverage written elsewhere"},
             })
         );
     }

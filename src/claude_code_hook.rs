@@ -4,7 +4,7 @@ use std::io::{self, Read};
 use thiserror::Error;
 
 use crate::atomic_write::write_if_changed;
-use crate::check::{CheckOptions, check, load_document};
+use crate::check::{CheckOptions, Notice, check, load_document};
 use crate::check_text::render_check;
 use crate::error::Error;
 use crate::error_text::render_error;
@@ -24,7 +24,6 @@ const REPEATED_ERROR: &str =
 const WAY_OUT_RELEASE: &str =
     "If you cannot fix the problems, explain why and end your turn without changing files.";
 const WAY_OUT_REPEAT: &str = "If you cannot fix the problems, report why.";
-const OUTPUT_LINES_KEPT: usize = 50;
 
 #[derive(Error, Debug)]
 pub enum HookInputError {
@@ -263,7 +262,7 @@ impl CheckHookAnswer {
         match session_dir(&options.temp_dir, options.uid, &session_id) {
             Ok(session) => self.post(
                 &session,
-                &cannot_run_message(&error, &options.cwd, &[]),
+                &cannot_run_message(&error, &options.cwd),
                 &options.cwd,
             ),
             Err(failure) => self.tell(&failure, &options.cwd),
@@ -273,7 +272,11 @@ impl CheckHookAnswer {
 
 pub(crate) fn system_message(error: &Error, cwd: &str) -> String {
     let text = render_error(error, cwd);
-    let text = text.strip_prefix("error: ").unwrap_or(&text).trim_end();
+    let text = text.strip_prefix("error: ").unwrap_or(&text);
+    let text = text
+        .split_once("\n\nEnd of the output of the coverage command:\n")
+        .map_or(text, |(error, _)| error)
+        .trim_end();
     format!("excuse: {text}")
 }
 
@@ -313,11 +316,11 @@ fn run_check_hook(
         };
         match tree {
             Ok(tree) => hook.check_tree(&tree, warn),
-            Err(error) => hook.handle_error(&error, &error_details(&error, &options.cwd, &[])),
+            Err(error) => hook.handle_error(&error, &error_details(&error, &options.cwd)),
         }
     });
     if let Err(failure) = &result {
-        let message = cannot_run_message(failure, &options.cwd, &[]);
+        let message = cannot_run_message(failure, &options.cwd);
         let _ = mailbox::post(&format!("{session}/mailbox"), &message);
     }
     result
@@ -436,8 +439,11 @@ impl Hook<'_> {
             exfile: self.options.exfile.clone(),
             run_coverage: true,
         };
-        let mut output = Vec::new();
-        let checked = check(&check_options, warn, &mut output);
+        let checked = check(&check_options, &mut |notice| {
+            if let Notice::Warning(warning) = notice {
+                warn(warning);
+            }
+        });
         // The tree is read again: the files written by the coverage command are part of it.
         let tree_after = read_tree_state(&self.options.cwd, &self.options.git);
         let record = |agent: &Agent, result: &LastResult| match &tree_after {
@@ -457,14 +463,14 @@ impl Hook<'_> {
                 }
             },
             Err(error) => {
-                let details = error_details(&error, &self.options.cwd, &output);
+                let details = error_details(&error, &self.options.cwd);
                 record(&self.agent, &LastResult::Error(details.clone()))?;
                 self.handle_error(&error, &details)?;
             }
         }
         if let Err(failure) = tree_after {
             self.answer.tell(&failure, &self.options.cwd);
-            self.post(&cannot_run_message(&failure, &self.options.cwd, &[]));
+            self.post(&cannot_run_message(&failure, &self.options.cwd));
         }
         Ok(())
     }
@@ -706,7 +712,7 @@ pub fn verify(
     let context = event.map(|event| {
         let details: Vec<String> = problems
             .iter()
-            .map(|problem| error_details(problem, &options.cwd, &[]))
+            .map(|problem| error_details(problem, &options.cwd))
             .collect();
         AgentContext {
             event: event.to_string(),
@@ -740,46 +746,12 @@ fn verify_state(session: &str, agent_id: Option<&str>) -> Result<(), Error> {
         .map_err(|source| unusable(&dir, source))
 }
 
-pub fn cannot_run_message(error: &Error, cwd: &str, output: &[u8]) -> String {
-    format!(
-        "{CANNOT_RUN_INTRO}\n\n{}",
-        error_details(error, cwd, output)
-    )
+pub fn cannot_run_message(error: &Error, cwd: &str) -> String {
+    format!("{CANNOT_RUN_INTRO}\n\n{}", error_details(error, cwd))
 }
 
-fn error_details(error: &Error, cwd: &str, output: &[u8]) -> String {
-    let mut details = render_error(error, cwd).trim_end_matches('\n').to_string();
-    if matches!(error, Error::CoverageCommandFailed { .. })
-        && let Some(end) = last_lines(output, OUTPUT_LINES_KEPT)
-    {
-        details.push_str("\n\nEnd of the output of the coverage command:\n");
-        details.push_str(&end);
-    }
-    details
-}
-
-fn last_lines(output: &[u8], kept: usize) -> Option<String> {
-    let text = String::from_utf8_lossy(output);
-    let mut lines: Vec<&str> = text
-        .split_inclusive('\n')
-        .map(|line| match line.strip_suffix('\n') {
-            Some(line) => line.strip_suffix('\r').unwrap_or(line),
-            None => line,
-        })
-        .collect();
-    while lines.last().is_some_and(|line| line.is_empty()) {
-        lines.pop();
-    }
-    if lines.is_empty() {
-        return None;
-    }
-    let left_out = lines.len().saturating_sub(kept);
-    let end = lines[left_out..].join("\n");
-    Some(if left_out == 0 {
-        end
-    } else {
-        format!("\u{2026} {left_out} earlier lines left out\n{end}")
-    })
+fn error_details(error: &Error, cwd: &str) -> String {
+    render_error(error, cwd).trim_end_matches('\n').to_string()
 }
 
 #[cfg(test)]

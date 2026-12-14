@@ -24,6 +24,7 @@ pub mod exit_codes;
 pub mod init;
 pub mod init_text;
 pub mod mailbox;
+mod output_tail;
 pub mod paths;
 pub mod rehash;
 pub mod rehash_text;
