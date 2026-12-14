@@ -640,7 +640,7 @@ mod help_and_version {
         assert_eq!(
             listed_commands(&help),
             [
-                "init", "check", "add", "rm", "relocate", "rehash", "hook", "help"
+                "init", "check", "show", "add", "rm", "relocate", "rehash", "hook", "help"
             ],
             "{help}"
         );
@@ -700,6 +700,10 @@ mod help_and_version {
             (
                 "add",
                 "Excuse ranges of uncovered code, with one reason for all",
+            ),
+            (
+                "show",
+                "Show the entries of the excuse file with their code",
             ),
             ("rm", "Remove the entries at exactly these ranges"),
             (
@@ -815,6 +819,72 @@ mod help_and_version {
         );
         assert_eq!(possible(on_error), ["block", "release"]);
         assert_eq!(defaults(on_error), ["block"]);
+    }
+
+    #[test]
+    fn help_of_the_options_of_show() {
+        let command = command();
+        let show = subcommand(&command, "show");
+        let defaults = |argument: &clap::Arg| -> Vec<String> {
+            argument
+                .get_default_values()
+                .iter()
+                .map(|value| value.to_string_lossy().into_owned())
+                .collect()
+        };
+        for (id, help, value_name, default) in [
+            (
+                "paths",
+                "Show only the entries of these files or directories",
+                Some("PATH"),
+                None,
+            ),
+            (
+                "context",
+                "Lines of code to show before and after each entry",
+                Some("N"),
+                Some("3"),
+            ),
+            (
+                "no_line_numbers",
+                "Show the code without line numbers",
+                None,
+                None,
+            ),
+            (
+                "no_snippets",
+                "Show the entries without their code",
+                None,
+                None,
+            ),
+            ("page", "Page of entries to show", Some("N"), Some("1")),
+            (
+                "per_page",
+                "Number of entries per page",
+                Some("N"),
+                Some("5"),
+            ),
+            ("all", "Show every entry, without pages", None, None),
+        ] {
+            let argument = argument(show, id);
+            assert_eq!(help_of(argument).as_deref(), Some(help), "{id}");
+            if let Some(name) = value_name {
+                assert_eq!(
+                    value_names_of(argument),
+                    Some(vec![name.to_string()]),
+                    "{id}"
+                );
+                assert_eq!(
+                    defaults(argument),
+                    default
+                        .map(|value| vec![value.to_string()])
+                        .unwrap_or_default(),
+                    "{id}"
+                );
+            }
+        }
+        assert_eq!(argument(show, "context").get_short(), Some('C'));
+        assert_eq!(argument(show, "context").get_long(), Some("context"));
     }
 
     #[test]
@@ -3393,6 +3463,428 @@ mod init_command {
             read(&tmp.path("proj/test-excuses.txt")),
             format!("{WRITTEN}\nlib/a.ex:2-3 {A_B} a reason\n")
         );
+    }
+}
+
+mod show_command {
+    use super::*;
+    use crate::show::{Pages, ShowOptions, Snippets, show};
+    use crate::show_text::render_show;
+    use std::num::NonZeroU32;
+
+    // `lib/a.ex` holds 20 numbered lines; the entries excuse lines 10-12 of it,
+    // then lines 1-2 of seven other files that do not exist.
+    fn shown_project() -> TestDir {
+        let source: String = (1..=20).map(|n| format!("line {n}\n")).collect();
+        let hash = crate::excuse_hasher::from_bytes(source.as_bytes())
+            .hash_range((10, 12))
+            .expect("a hash");
+        let mut body = format!("lib/a.ex:10-12 {hash} the first reason\n");
+        for n in 1..=7 {
+            body.push_str(&format!("lib/missing{n}.ex:1-2 000000000000 reason {n}\n"));
+        }
+        let tmp = TestDir::new();
+        tmp.file("proj/lib/a.ex", source);
+        tmp.file("proj/test-excuses.txt", format!("{FRONTMATTER}{body}"));
+        tmp
+    }
+
+    fn page(page: u32, per_page: u32) -> Pages {
+        Pages::Page {
+            page: NonZeroU32::new(page).expect("a page"),
+            per_page: NonZeroU32::new(per_page).expect("a page size"),
+        }
+    }
+
+    fn core_options(cwd: &str) -> ShowOptions {
+        ShowOptions {
+            cwd: cwd.to_string(),
+            exfile: None,
+            paths: Vec::new(),
+            snippets: Some(Snippets { context: 3 }),
+            pages: page(1, 5),
+        }
+    }
+
+    fn core_text(options: &ShowOptions, line_numbers: bool) -> String {
+        render_show(
+            &show(options, &mut |_| {}).expect("the core show"),
+            line_numbers,
+        )
+    }
+
+    #[test]
+    fn defaults() {
+        let tmp = shown_project();
+        let cwd = tmp.path("proj");
+        let output = excuse(&cwd, &["show"]);
+        assert_eq!(output.code, OK, "{}", output.stderr);
+        assert_eq!(output.stderr, "");
+        assert_eq!(output.stdout, core_text(&core_options(&cwd), true));
+        assert!(
+            output.stdout.contains("   7 | line 7\n"),
+            "{}",
+            output.stdout
+        );
+        assert!(
+            output
+                .stdout
+                .ends_with("Page 1 of 2 (entries 1-5 of 8). Next: --page 2\n"),
+            "{}",
+            output.stdout
+        );
+    }
+
+    #[test]
+    fn context() {
+        let tmp = shown_project();
+        let cwd = tmp.path("proj");
+        for args in [
+            &["show", "-C", "0"][..],
+            &["show", "--context", "0"][..],
+            &["show", "--context=0"][..],
+        ] {
+            let output = excuse(&cwd, args);
+            assert_eq!(output.code, OK, "{args:?}: {}", output.stderr);
+            assert_eq!(
+                output.stdout,
+                core_text(
+                    &ShowOptions {
+                        snippets: Some(Snippets { context: 0 }),
+                        ..core_options(&cwd)
+                    },
+                    true
+                ),
+                "{args:?}"
+            );
+        }
+        let output = excuse(&cwd, &["show", "-C", "1"]);
+        assert!(
+            output.stdout.contains("   9 | line 9\n  10 > line 10\n"),
+            "{}",
+            output.stdout
+        );
+    }
+
+    #[test]
+    fn no_line_numbers() {
+        let tmp = shown_project();
+        let cwd = tmp.path("proj");
+        let output = excuse(&cwd, &["show", "--no-line-numbers"]);
+        assert_eq!(output.code, OK, "{}", output.stderr);
+        assert_eq!(output.stdout, core_text(&core_options(&cwd), false));
+        assert!(output.stdout.contains("  > line 10\n"), "{}", output.stdout);
+    }
+
+    #[test]
+    fn no_snippets() {
+        let tmp = shown_project();
+        let cwd = tmp.path("proj");
+        let expected = core_text(
+            &ShowOptions {
+                snippets: None,
+                ..core_options(&cwd)
+            },
+            true,
+        );
+        for args in [
+            &["show", "--no-snippets"][..],
+            &["show", "--no-snippets", "-C", "1", "--no-line-numbers"][..],
+        ] {
+            let output = excuse(&cwd, args);
+            assert_eq!(output.code, OK, "{args:?}: {}", output.stderr);
+            assert_eq!(output.stdout, expected, "{args:?}");
+        }
+        assert!(!expected.contains("line 10"), "{expected}");
+    }
+
+    #[test]
+    fn pages() {
+        let tmp = shown_project();
+        let cwd = tmp.path("proj");
+        let output = excuse(&cwd, &["show", "--page", "2"]);
+        assert_eq!(output.code, OK, "{}", output.stderr);
+        assert_eq!(
+            output.stdout,
+            core_text(
+                &ShowOptions {
+                    pages: page(2, 5),
+                    ..core_options(&cwd)
+                },
+                true
+            )
+        );
+        assert!(
+            output.stdout.ends_with("Page 2 of 2 (entries 6-8 of 8).\n"),
+            "{}",
+            output.stdout
+        );
+
+        let output = excuse(&cwd, &["show", "--per-page", "3", "--page", "2"]);
+        assert_eq!(
+            output.stdout,
+            core_text(
+                &ShowOptions {
+                    pages: page(2, 3),
+                    ..core_options(&cwd)
+                },
+                true
+            )
+        );
+
+        let output = excuse(&cwd, &["show", "--page", "9"]);
+        assert_eq!(output.code, OK, "{}", output.stderr);
+        assert_eq!(output.stdout, "No page 9, there are 2.\n");
+    }
+
+    #[test]
+    fn all() {
+        let tmp = shown_project();
+        let cwd = tmp.path("proj");
+        let output = excuse(&cwd, &["show", "--all"]);
+        assert_eq!(output.code, OK, "{}", output.stderr);
+        assert_eq!(
+            output.stdout,
+            core_text(
+                &ShowOptions {
+                    pages: Pages::All,
+                    ..core_options(&cwd)
+                },
+                true
+            )
+        );
+        assert!(
+            output.stdout.ends_with("\n8 entries.\n"),
+            "{}",
+            output.stdout
+        );
+    }
+
+    #[test]
+    fn paths() {
+        let tmp = shown_project();
+        let cwd = tmp.dir("proj/lib");
+        let output = excuse(&cwd, &["show", "a.ex", "missing3.ex", "nothing"]);
+        assert_eq!(output.code, OK, "{}", output.stderr);
+        assert_eq!(
+            output.stdout,
+            core_text(
+                &ShowOptions {
+                    paths: vec![
+                        "a.ex".to_string(),
+                        "missing3.ex".to_string(),
+                        "nothing".to_string()
+                    ],
+                    ..core_options(&cwd)
+                },
+                true
+            )
+        );
+        assert!(
+            output.stdout.starts_with("a.ex:10-12\n"),
+            "{}",
+            output.stdout
+        );
+
+        let output = excuse(&cwd, &["show", "nothing"]);
+        assert_eq!(output.code, OK);
+        assert_eq!(output.stdout, "No entries.\n");
+    }
+
+    #[test]
+    fn paths_and_options_mix_in_any_order() {
+        let tmp = shown_project();
+        let cwd = tmp.path("proj");
+        let output = excuse(&cwd, &["show", "lib/a.ex", "-C", "0", "--no-line-numbers"]);
+        assert_eq!(output.code, OK, "{}", output.stderr);
+        assert_eq!(
+            output.stdout,
+            "lib/a.ex:10-12\n  line: 6\n  reason: the first reason\n\n  > line 10\n  > line 11\n  > line 12\n\nPage 1 of 1 (entry 1 of 1).\n"
+        );
+    }
+
+    #[test]
+    fn states_do_not_change_the_exit_code() {
+        let tmp = shown_project();
+        let output = excuse(&tmp.path("proj"), &["show", "--all", "-C", "0"]);
+        assert_eq!(output.code, OK, "{}", output.stderr);
+        assert!(
+            output
+                .stdout
+                .contains("  state: missing_file, no such file\n"),
+            "{}",
+            output.stdout
+        );
+    }
+
+    #[test]
+    fn json_lists_every_entry_without_code() {
+        let tmp = shown_project();
+        let cwd = tmp.path("proj");
+        let expected = serde_json::to_value(
+            show(
+                &ShowOptions {
+                    snippets: None,
+                    pages: Pages::All,
+                    ..core_options(&cwd)
+                },
+                &mut |_| {},
+            )
+            .expect("the core show"),
+        )
+        .expect("encoding");
+        assert_eq!(expected["entries"].as_array().map(Vec::len), Some(8));
+        for args in [
+            &["--format", "json", "show"][..],
+            &[
+                "show",
+                "--format=json",
+                "-C",
+                "1",
+                "--page",
+                "2",
+                "--per-page",
+                "1",
+                "--no-line-numbers",
+            ][..],
+            &["show", "--format", "json", "--all", "--no-snippets"][..],
+        ] {
+            let output = excuse(&cwd, args);
+            assert_eq!(output.code, OK, "{args:?}: {}", output.stderr);
+            assert_eq!(output.stderr, "", "{args:?}");
+            assert_eq!(json_line(&output.stdout), expected, "{args:?}");
+        }
+    }
+
+    #[test]
+    fn json_with_paths() {
+        let tmp = shown_project();
+        let output = excuse(
+            &tmp.path("proj"),
+            &["show", "--format", "json", "lib/missing2.ex"],
+        );
+        assert_eq!(output.code, OK, "{}", output.stderr);
+        assert_eq!(
+            json_line(&output.stdout),
+            json!({
+                "status": "ok",
+                "excuse_file": "test-excuses.txt",
+                "entries": [{
+                    "line": 8,
+                    "range": "lib/missing2.ex:1-2",
+                    "path": "lib/missing2.ex",
+                    "start": 1,
+                    "end": 2,
+                    "hash": "000000000000",
+                    "reason": "reason 2",
+                }],
+            })
+        );
+    }
+
+    #[test]
+    fn json_reads_no_source() {
+        let tmp = shown_project();
+        let _lock = crate::test_support::Locked::new(&tmp.path("proj/lib/a.ex"));
+        let output = excuse(&tmp.path("proj"), &["--format", "json", "show"]);
+        assert_eq!(output.code, OK, "{}", output.stderr);
+        let output = excuse(&tmp.path("proj"), &["show"]);
+        assert_eq!(output.code, CANNOT_RUN);
+        assert_eq!(output.stdout, "");
+        assert!(
+            output.stderr.starts_with("error: cannot read lib/a.ex"),
+            "{}",
+            output.stderr
+        );
+    }
+
+    #[test]
+    fn warnings_go_to_stderr_in_text_only() {
+        let tmp = shown_project();
+        let excuses = std::fs::read_to_string(tmp.path("proj/test-excuses.txt")).expect("reading");
+        tmp.file(
+            "proj/test-excuses.txt",
+            excuses.replacen("+++\n", "+++\nfoo = 1\n", 1),
+        );
+        let output = excuse(&tmp.path("proj"), &["show", "--no-snippets"]);
+        assert_eq!(output.code, OK, "{}", output.stderr);
+        assert_eq!(
+            output.stderr,
+            "warning: unknown key `foo` in the frontmatter of the excuse file\n"
+        );
+        let output = excuse(&tmp.path("proj"), &["--format", "json", "show"]);
+        assert_eq!(output.stderr, "");
+    }
+
+    #[test]
+    fn the_exfile_option() {
+        let tmp = shown_project();
+        std::fs::rename(
+            tmp.path("proj/test-excuses.txt"),
+            tmp.path("proj/other.txt"),
+        )
+        .expect("renaming the excuse file");
+        let output = excuse(
+            &tmp.path("proj"),
+            &["show", "-f", "other.txt", "--no-snippets"],
+        );
+        assert_eq!(output.code, OK, "{}", output.stderr);
+        assert!(
+            output.stdout.starts_with("lib/a.ex:10-12\n"),
+            "{}",
+            output.stdout
+        );
+    }
+
+    #[test]
+    fn no_excuse_file() {
+        let tmp = TestDir::new();
+        let output = excuse(&tmp.dir("empty"), &["show"]);
+        assert_eq!(output.code, CANNOT_RUN);
+        assert_eq!(output.stdout, "");
+        assert!(
+            output
+                .stderr
+                .starts_with("error: no test-excuses.txt found"),
+            "{}",
+            output.stderr
+        );
+    }
+
+    #[test]
+    fn argument_errors() {
+        let tmp = shown_project();
+        for (args, named) in [
+            (&["show", "--page", "0"][..], "--page"),
+            (&["show", "--per-page", "0"][..], "--per-page"),
+            (&["show", "--page", "x"][..], "--page"),
+            (&["show", "--page", "-1"][..], "--page"),
+            (&["show", "-C", "-1"][..], "--context"),
+            (&["show", "-C", "x"][..], "--context"),
+            (&["show", "--all", "--page", "2"][..], "--page"),
+            (&["show", "--all", "--per-page", "2"][..], "--per-page"),
+            (&["show", "--page", "1", "--page", "2"][..], "--page"),
+            (&["show", "--all", "--all"][..], "--all"),
+            (
+                &["show", "--no-snippets", "--no-snippets"][..],
+                "--no-snippets",
+            ),
+        ] {
+            let output = excuse(&tmp.path("proj"), args);
+            assert_eq!(output.code, CANNOT_RUN, "{args:?}");
+            assert_eq!(output.stdout, "", "{args:?}");
+            assert!(output.stderr.contains(named), "{args:?}: {}", output.stderr);
+
+            let mut json_args = vec!["--format", "json"];
+            json_args.extend_from_slice(args);
+            let output = excuse(&tmp.path("proj"), &json_args);
+            assert_eq!(output.code, CANNOT_RUN, "{json_args:?}");
+            assert_eq!(
+                json_line(&output.stderr)["error"]["code"],
+                json!("invalid_arguments"),
+                "{json_args:?}"
+            );
+        }
     }
 }
 

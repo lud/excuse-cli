@@ -33,6 +33,8 @@ pub mod relocate_text;
 pub mod rm;
 pub mod rm_text;
 pub mod session_dir;
+pub mod show;
+pub mod show_text;
 pub mod tree_state;
 pub mod warning;
 

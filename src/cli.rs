@@ -1,6 +1,7 @@
 use std::cell::RefCell;
 use std::ffi::OsString;
 use std::io::{Read, Write};
+use std::num::NonZeroU32;
 
 use clap::error::ErrorKind;
 use clap::{ArgGroup, Parser, Subcommand, ValueEnum};
@@ -25,6 +26,8 @@ use crate::relocate::{RelocateOptions, relocate};
 use crate::relocate_text::render_relocate;
 use crate::rm::{RmOptions, rm};
 use crate::rm_text::render_rm;
+use crate::show::{Pages, ShowOptions, Snippets, show};
+use crate::show_text::render_show;
 
 #[derive(Parser)]
 #[command(
@@ -88,6 +91,49 @@ enum Command {
             help = "Run the coverage command of the excuse file before checking"
         )]
         run_coverage: bool,
+    },
+    #[command(about = "Show the entries of the excuse file with their code")]
+    Show {
+        #[arg(
+            value_name = "PATH",
+            help = "Show only the entries of these files or directories"
+        )]
+        paths: Vec<String>,
+        #[arg(
+            short = 'C',
+            long,
+            value_name = "N",
+            default_value = "3",
+            allow_hyphen_values = true,
+            help = "Lines of code to show before and after each entry"
+        )]
+        context: u32,
+        #[arg(long, help = "Show the code without line numbers")]
+        no_line_numbers: bool,
+        #[arg(long, help = "Show the entries without their code")]
+        no_snippets: bool,
+        #[arg(
+            long,
+            value_name = "N",
+            default_value = "1",
+            allow_hyphen_values = true,
+            value_parser = clap::value_parser!(u32).range(1..),
+            conflicts_with = "all",
+            help = "Page of entries to show"
+        )]
+        page: u32,
+        #[arg(
+            long,
+            value_name = "N",
+            default_value = "5",
+            allow_hyphen_values = true,
+            value_parser = clap::value_parser!(u32).range(1..),
+            conflicts_with = "all",
+            help = "Number of entries per page"
+        )]
+        per_page: u32,
+        #[arg(long, help = "Show every entry, without pages")]
+        all: bool,
     },
     #[command(about = "Excuse ranges of uncovered code, with one reason for all")]
     Add {
@@ -336,6 +382,39 @@ where
                 )
             })
         }
+        Command::Show {
+            paths,
+            context,
+            no_line_numbers,
+            no_snippets,
+            page,
+            per_page,
+            all,
+        } => {
+            let pages = if all {
+                Pages::All
+            } else {
+                Pages::Page {
+                    page: NonZeroU32::new(page).expect("clap refuses a page of 0"),
+                    per_page: NonZeroU32::new(per_page).expect("clap refuses a page size of 0"),
+                }
+            };
+            let options = ShowOptions {
+                cwd: cwd.clone(),
+                exfile: cli.exfile,
+                paths,
+                snippets: (!no_snippets && !json).then_some(Snippets { context }),
+                pages: if json { Pages::All } else { pages },
+            };
+            show(&options, &mut warn).map(|response| {
+                (
+                    response.status.exit_code(),
+                    encode(&response, json, |response| {
+                        render_show(response, !no_line_numbers)
+                    }),
+                )
+            })
+        }
         Command::Add {
             mut arguments,
             force,
@@ -559,7 +638,7 @@ fn answer_hook(
     OK
 }
 
-fn encode<T: serde::Serialize>(response: &T, json: bool, render: fn(&T) -> String) -> String {
+fn encode<T: serde::Serialize>(response: &T, json: bool, render: impl Fn(&T) -> String) -> String {
     if json {
         serde_json::to_string(response)
             .map(|text| format!("{text}\n"))

@@ -56,20 +56,16 @@ pub(crate) fn check_entries_with_sources(
     let mut sources: HashMap<String, Source> = HashMap::new();
     let mut own_problems: Vec<Option<EntryProblem>> = Vec::with_capacity(entries.len());
     for (index, entry) in entries.iter().enumerate() {
-        let path = paths[index].as_str();
-        let problem = if !paths::is_inside(root, path) {
-            Some(EntryProblem::OutsideRoot { entry: index })
-        } else if path.ends_with('/') {
-            Some(EntryProblem::NotAFile { entry: index })
-        } else {
-            if !sources.contains_key(path) {
-                sources.insert(path.to_string(), read_source(path)?);
-            }
-            match &sources[path] {
-                Source::Missing => Some(EntryProblem::MissingFile { entry: index }),
-                Source::NotAFile => Some(EntryProblem::NotAFile { entry: index }),
-                Source::Lines(lines) => lines_problem(lines, entry, index),
-            }
+        let problem = match entry_state(root, &paths[index], entry, &mut sources)? {
+            EntryState::Sound(_) => None,
+            EntryState::OutsideRoot => Some(EntryProblem::OutsideRoot { entry: index }),
+            EntryState::NotAFile => Some(EntryProblem::NotAFile { entry: index }),
+            EntryState::MissingFile => Some(EntryProblem::MissingFile { entry: index }),
+            EntryState::PastEndOfFile { file_lines } => Some(EntryProblem::PastEndOfFile {
+                entry: index,
+                file_lines,
+            }),
+            EntryState::Stale(_) => Some(EntryProblem::Stale { entry: index }),
         };
         own_problems.push(problem);
     }
@@ -98,18 +94,45 @@ pub(crate) fn check_entries_with_sources(
     Ok((checks, sources))
 }
 
-fn lines_problem(lines: &LineSet, entry: &Entry, index: usize) -> Option<EntryProblem> {
-    let file_lines = lines.line_count();
-    if entry.range().1 > file_lines {
-        return Some(EntryProblem::PastEndOfFile {
-            entry: index,
-            file_lines,
-        });
+pub(crate) enum EntryState<'a> {
+    Sound(&'a LineSet),
+    OutsideRoot,
+    NotAFile,
+    MissingFile,
+    PastEndOfFile { file_lines: u32 },
+    Stale(&'a LineSet),
+}
+
+pub(crate) fn entry_state<'a>(
+    root: &str,
+    path: &str,
+    entry: &Entry,
+    sources: &'a mut HashMap<String, Source>,
+) -> Result<EntryState<'a>, EntryCheckError> {
+    if !paths::is_inside(root, path) {
+        return Ok(EntryState::OutsideRoot);
     }
-    match lines.hash_range(entry.range()) {
-        Ok(hash) if hash == entry.hash() => None,
-        _ => Some(EntryProblem::Stale { entry: index }),
+    if path.ends_with('/') {
+        return Ok(EntryState::NotAFile);
     }
+    if !sources.contains_key(path) {
+        sources.insert(path.to_string(), read_source(path)?);
+    }
+    Ok(match &sources[path] {
+        Source::Missing => EntryState::MissingFile,
+        Source::NotAFile => EntryState::NotAFile,
+        Source::Lines(lines) => {
+            let file_lines = lines.line_count();
+            if entry.range().1 > file_lines {
+                EntryState::PastEndOfFile { file_lines }
+            } else {
+                match lines.hash_range(entry.range()) {
+                    Ok(hash) if hash == entry.hash() => EntryState::Sound(lines),
+                    _ => EntryState::Stale(lines),
+                }
+            }
+        }
+    })
 }
 
 pub(crate) fn read_source(path: &str) -> Result<Source, EntryCheckError> {

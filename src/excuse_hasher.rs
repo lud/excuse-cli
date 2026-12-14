@@ -65,6 +65,15 @@ impl LineSet {
         })
     }
 
+    pub(crate) fn text_of(&self, number: u32) -> String {
+        let line = usize::try_from(number)
+            .ok()
+            .and_then(|number| number.checked_sub(1))
+            .and_then(|index| self.0.get(index));
+        line.map(|line| String::from_utf8_lossy(line).into_owned())
+            .unwrap_or_default()
+    }
+
     pub(crate) fn is_blank_range(&self, range: (u32, u32)) -> bool {
         self.lines_in(range)
             .is_some_and(|lines| lines.iter().all(|line| line.is_empty()))

@@ -31,6 +31,10 @@ the report as it is and runs no test.
 - `excuse check [--run-coverage]`: compares the report with the excuse file and lists every
   problem. Writes nothing. `--run-coverage` first runs the `coverage_command`, and fails if
   the command fails or leaves the report unchanged.
+- `excuse show [path]...`: shows the entries of the excuse file with their code, 5 per
+  page (`--page N`, `--per-page N` or `--all`), with 3 lines of context (`-C N`). Paths
+  keep only the entries of these files or directories. `--no-snippets` shows the entries
+  without their code.
 - `excuse add <range>... <reason>`: excuses ranges of uncovered code, with one reason for
   all.
 - `excuse rm <range>...`: removes the entries at exactly these ranges.
