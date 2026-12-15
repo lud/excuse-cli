@@ -1,9 +1,6 @@
 use std::collections::HashMap;
 
-use crate::check::{
-    EntryRef, OtherEntry, Requested, load_document, make_entry_ref, parse_requested_ranges,
-    write_document,
-};
+use crate::check::{EntryRef, OtherEntry, load_document, make_entry_ref, write_document};
 use crate::entry_checks::{Source, read_source};
 use crate::error::Error;
 use crate::excuse_document::CommentedEntry;
@@ -11,6 +8,7 @@ use crate::excuse_entry::Entry;
 use crate::excuse_formatter::format_path;
 use crate::exit_codes::Status;
 use crate::paths;
+use crate::range_match::{RangeMatch, match_range, parse_unique_ranges, range_not_found};
 use crate::rm::RangeNotFound;
 use crate::warning::Warning;
 
@@ -64,7 +62,10 @@ pub fn rehash(
     warn: &mut dyn FnMut(Warning),
 ) -> Result<RehashResponse, Error> {
     let cwd = options.cwd.as_str();
-    let requested = parse_arguments(options)?;
+    let requested = match &options.target {
+        RehashTarget::Ranges(ranges) => Some(parse_unique_ranges(cwd, ranges)?),
+        _ => None,
+    };
 
     let (excuse_path, mut document) = load_document(cwd, options.exfile.as_deref(), warn)?;
     let root = paths::parent_dir(&excuse_path).to_string();
@@ -80,21 +81,21 @@ pub fn rehash(
     match (&options.target, &requested) {
         (RehashTarget::Ranges(_), Some(requested)) => {
             for range in requested {
-                let exact: Vec<usize> = (0..resolved.len())
-                    .filter(|&index| {
-                        resolved[index] == range.resolved
-                            && document.entries[index].entry.range() == (range.start, range.end)
-                    })
-                    .collect();
-                if exact.is_empty() {
-                    slots.push(Slot::Missed(RehashProblem::RangeNotFound(not_found(
-                        range,
-                        &document.entries,
-                        &resolved,
-                    ))));
+                match match_range(range, &document.entries, &resolved) {
+                    RangeMatch::Found(exact) => {
+                        slots.extend(exact.iter().map(|&index| Slot::Entry(index)));
+                        targeted.extend(exact);
+                    }
+                    RangeMatch::Missing(overlapping) => {
+                        slots.push(Slot::Missed(RehashProblem::RangeNotFound(range_not_found(
+                            range,
+                            &overlapping,
+                            &document.entries,
+                            &resolved,
+                            None,
+                        ))));
+                    }
                 }
-                slots.extend(exact.iter().map(|&index| Slot::Entry(index)));
-                targeted.extend(exact);
             }
         }
         (RehashTarget::In(path), _) => {
@@ -200,22 +201,6 @@ enum Slot {
     Entry(usize),
 }
 
-fn parse_arguments(options: &RehashOptions) -> Result<Option<Vec<Requested>>, Error> {
-    let RehashTarget::Ranges(ranges) = &options.target else {
-        return Ok(None);
-    };
-    let mut requested: Vec<Requested> = Vec::new();
-    for range in parse_requested_ranges(&options.cwd, ranges)? {
-        let known = requested.iter().any(|other| {
-            other.resolved == range.resolved && other.start == range.start && other.end == range.end
-        });
-        if !known {
-            requested.push(range);
-        }
-    }
-    Ok(Some(requested))
-}
-
 fn absolute_entry_ref(commented: &CommentedEntry, resolved: &str) -> EntryRef {
     let (start, end) = commented.entry.range();
     EntryRef {
@@ -226,39 +211,6 @@ fn absolute_entry_ref(commented: &CommentedEntry, resolved: &str) -> EntryRef {
         end,
         hash: commented.entry.hash().to_string(),
         reason: commented.entry.reason().to_string(),
-    }
-}
-
-fn not_found(range: &Requested, entries: &[CommentedEntry], resolved: &[String]) -> RangeNotFound {
-    let text = format_path(&range.resolved, (range.start, range.end));
-    let overlapping: Vec<OtherEntry> = entries
-        .iter()
-        .enumerate()
-        .filter(|(index, commented)| {
-            let (start, end) = commented.entry.range();
-            resolved[*index] == range.resolved && range.start <= end && start <= range.end
-        })
-        .map(|(index, commented)| OtherEntry {
-            line: commented.line.unwrap_or_default(),
-            range: format_path(&resolved[index], commented.entry.range()),
-        })
-        .collect();
-    let path = range.resolved.clone();
-    if overlapping.is_empty() {
-        RangeNotFound::NotFound {
-            range: text,
-            path,
-            start: range.start,
-            end: range.end,
-        }
-    } else {
-        RangeNotFound::Overlap {
-            range: text,
-            path,
-            start: range.start,
-            end: range.end,
-            entries: overlapping,
-        }
     }
 }
 

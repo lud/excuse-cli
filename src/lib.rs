@@ -26,6 +26,7 @@ pub mod init_text;
 pub mod mailbox;
 mod output_tail;
 pub mod paths;
+mod range_match;
 pub mod rehash;
 pub mod rehash_text;
 pub mod relocate;
