@@ -5,11 +5,16 @@ description: Install and use `excuse`, a coverage waiver tool that checks a cove
 
 # excuse
 
-`excuse` does not compute coverage. It reads the report written by the project's coverage
-tool and checks it against `test-excuses.txt`, which lists the lines deliberately left
-untested, each with a reason. Tested lines plus excused lines must account for all the
-code. To install `excuse` or set it up in a project, read [install.md](install.md). To run
-the check whenever a Claude Code agent hands over its work, read [claude-code.md](claude-code.md).
+`excuse` does not compute coverage. It reads the report written by the project's
+coverage tool and checks it against `test-excuses.txt`, which lists the lines
+deliberately left untested, each with a reason. Tested lines plus excused lines
+must account for all the code.
+
+To install `excuse` or set it up in a project, read [install.md](install.md).
+
+When working with `excuse` in Claude Code [claude-code.md](claude-code.md) is a
+must-read. It sets up the coverage command for agents running in parallel, and
+configures excuse hooks directly or helps with other tools that uses hooks.
 
 Every line of code is there because a test needs it. An excuse is the rare exception, for
 code that must exist and that no test can reach.
