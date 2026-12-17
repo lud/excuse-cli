@@ -2,6 +2,25 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.3.1] - 2026-12-17
+
+### 🚀 Features
+
+- *(check)* Keep only the end of the coverage command output
+- *(show)* Show the entries of the excuse file with their code
+
+### 🚜 Refactor
+
+- *(range_match)* Share the range matching of rm and rehash
+
+### 📚 Documentation
+
+- *(skills)* Installation guides update
+
+### ⚙️ Miscellaneous Tasks
+
+- Keep the spec-test-review skill and the implement-tests agent in the repository
+
 ## [0.3.0] - 2026-12-10
 
 ### 🚀 Features
