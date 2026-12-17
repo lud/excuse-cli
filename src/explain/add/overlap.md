@@ -1,0 +1,1 @@
+The range shares lines with an entry already in the excuse file, and entries must not overlap. If the existing entry should cover the new lines, remove it with `excuse rm` and add one range covering both, with a reason that covers both; otherwise narrow the range so it stops before the entry.

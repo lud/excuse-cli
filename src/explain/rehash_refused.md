@@ -1,0 +1,1 @@
+`excuse rehash` refused the request because at least one of its targets has a problem, and rehashed nothing: a request is carried out whole or not at all. Each problem is listed with its range or its entry; run `excuse explain rehash <kind>` for the kinds of problems listed, fix them, then run the same `excuse rehash` again.

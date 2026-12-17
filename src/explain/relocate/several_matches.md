@@ -1,0 +1,1 @@
+The code of the stale entry was found at several places in its file, and `excuse` does not guess which one is meant. Pick the right one among the matches listed, then move the entry by hand: remove it with `excuse rm` and add the chosen range with `excuse add` and the same reason.

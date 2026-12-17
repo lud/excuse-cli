@@ -1,0 +1,1 @@
+The Claude Code hook only works inside a git repository, which tells it whether the working tree changed since the last check, and the current directory is not in one. Run Claude Code from a git repository, or create one with `git init`, or remove the hook from the settings of this project.

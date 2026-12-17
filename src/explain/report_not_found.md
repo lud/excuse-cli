@@ -1,0 +1,1 @@
+The coverage report named by `report` in the frontmatter does not exist. Run the tests with coverage to write it, or set `coverage_command` in the frontmatter and use `excuse check --run-coverage`, and check that `report`, relative to the directory of the excuse file, is where the coverage tool writes it.

@@ -1,0 +1,1 @@
+No entry of the excuse file has this range: `excuse rehash` targets entries at exactly their range, and no entry shares a line with it. Check the path and the lines against the excuse file or `excuse show`.

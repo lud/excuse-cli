@@ -1,0 +1,1 @@
+The excuse file cannot be written, and was left as it was: the command made no change to it. The cause is given after the error, often a missing write permission on the file or on its directory, which receives a temporary file. Fix the permissions, then run the command again.

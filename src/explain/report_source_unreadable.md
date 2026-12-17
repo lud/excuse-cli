@@ -1,0 +1,1 @@
+A file listed by the coverage report cannot be looked at, usually for lack of permission on a directory on its path. The cause is given after the error. Fix the permissions of the path named in the error.

@@ -1,0 +1,1 @@
+The range holds no uncovered line: only lines the coverage report does not list, such as blank lines or comments, or a file absent from the report. Narrow the range to the uncovered lines `excuse check` reports, or drop it. If the file should be in the report, fix the configuration of the coverage tool.

@@ -1,0 +1,1 @@
+The entry excuses lines that the tests now cover. New coverage must be acknowledged: if every line of the entry is covered, remove it with `excuse rm`; otherwise remove it and excuse only the lines still uncovered with `excuse add`, keeping its reason if it still holds.

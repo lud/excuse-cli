@@ -1,0 +1,1 @@
+`excuse rm` refused the request because at least one of its ranges matches no entry, and removed nothing: a request is carried out whole or not at all. Each range not found is listed; run `excuse explain rm <kind>` for the kinds listed, fix the ranges, then run the same `excuse rm` again, or add `--if-exists` to skip the ranges not found.

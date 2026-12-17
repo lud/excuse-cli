@@ -1,0 +1,1 @@
+The excuse file, or a directory on the way up while looking for it, cannot be read, usually for lack of permission. The cause is given after the error. Fix the permissions of the file or the directory named in the error, or give the path of the excuse file with `--exfile`.

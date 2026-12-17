@@ -7,6 +7,7 @@ use crate::excuse_document::CommentedEntry;
 use crate::excuse_entry::Entry;
 use crate::excuse_formatter::format_path;
 use crate::exit_codes::Status;
+use crate::explain::RehashKind;
 use crate::paths;
 use crate::range_match::{RangeMatch, match_range, parse_unique_ranges, range_not_found};
 use crate::rm::RangeNotFound;
@@ -55,6 +56,19 @@ pub enum RehashEntryProblem {
     NotAFile { entry: EntryRef },
     MissingFile { entry: EntryRef },
     PastEndOfFile { entry: EntryRef, file_lines: u32 },
+}
+
+impl RehashProblem {
+    pub(crate) fn kind(&self) -> RehashKind {
+        match self {
+            Self::RangeNotFound(RangeNotFound::NotFound { .. }) => RehashKind::NotFound,
+            Self::RangeNotFound(RangeNotFound::Overlap { .. }) => RehashKind::Overlap,
+            Self::Entry(RehashEntryProblem::OutsideRoot { .. }) => RehashKind::OutsideRoot,
+            Self::Entry(RehashEntryProblem::NotAFile { .. }) => RehashKind::NotAFile,
+            Self::Entry(RehashEntryProblem::MissingFile { .. }) => RehashKind::MissingFile,
+            Self::Entry(RehashEntryProblem::PastEndOfFile { .. }) => RehashKind::PastEndOfFile,
+        }
+    }
 }
 
 pub fn rehash(

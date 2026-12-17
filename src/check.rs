@@ -8,6 +8,7 @@ use crate::excuse_document::{CommentedEntry, Document, format_document, parse_do
 use crate::excuse_formatter::format_path;
 use crate::excuse_parser::parse_raw_range;
 use crate::exit_codes::Status;
+use crate::explain::CheckKind;
 use crate::paths;
 use crate::warning::Warning;
 
@@ -89,6 +90,29 @@ pub enum CoverageProblemReport {
     NothingToExcuse {
         entry: EntryRef,
     },
+}
+
+impl EntryProblemReport {
+    pub(crate) fn kind(&self) -> CheckKind {
+        match self {
+            Self::OutsideRoot { .. } => CheckKind::OutsideRoot,
+            Self::MissingFile { .. } => CheckKind::MissingFile,
+            Self::NotAFile { .. } => CheckKind::NotAFile,
+            Self::PastEndOfFile { .. } => CheckKind::PastEndOfFile,
+            Self::Stale { .. } => CheckKind::Stale,
+            Self::Overlap { .. } => CheckKind::Overlap,
+        }
+    }
+}
+
+impl CoverageProblemReport {
+    pub(crate) fn kind(&self) -> CheckKind {
+        match self {
+            Self::Uncovered { .. } => CheckKind::Uncovered,
+            Self::ExcusedCovered { .. } => CheckKind::ExcusedCovered,
+            Self::NothingToExcuse { .. } => CheckKind::NothingToExcuse,
+        }
+    }
 }
 
 pub fn check(

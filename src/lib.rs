@@ -21,6 +21,8 @@ pub mod excuse_frontmatter;
 pub mod excuse_hasher;
 pub mod excuse_parser;
 pub mod exit_codes;
+pub mod explain;
+pub mod explain_text;
 pub mod init;
 pub mod init_text;
 pub mod mailbox;

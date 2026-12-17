@@ -6,6 +6,7 @@ use crate::error::Error;
 use crate::excuse_entry::Entry;
 use crate::excuse_formatter::format_path;
 use crate::exit_codes::Status;
+use crate::explain::RelocateKind;
 use crate::paths;
 use crate::warning::Warning;
 
@@ -63,6 +64,17 @@ pub enum Unresolved {
         target: MatchRange,
         entries: Vec<OtherEntry>,
     },
+}
+
+impl Unresolved {
+    pub(crate) fn kind(&self) -> RelocateKind {
+        match self {
+            Self::NoMatch { .. } => RelocateKind::NoMatch,
+            Self::SeveralMatches { .. } => RelocateKind::SeveralMatches,
+            Self::Overlap { .. } => RelocateKind::Overlap,
+            Self::RepeatedMatch { .. } => RelocateKind::RepeatedMatch,
+        }
+    }
 }
 
 const MAX_MATCHES_GIVEN: usize = 5;

@@ -18,6 +18,8 @@ use crate::coverage_format::CoverageFormat;
 use crate::error::Error;
 use crate::error_text::render_error;
 use crate::exit_codes::{CANNOT_RUN, OK};
+use crate::explain::{ExplainRequest, explain};
+use crate::explain_text::render_explain;
 use crate::init::{InitOptions, init};
 use crate::init_text::render_init;
 use crate::rehash::{RehashOptions, RehashTarget, rehash};
@@ -183,6 +185,16 @@ enum Command {
         #[arg(long, group = "target", help = "Rehash every entry of the excuse file")]
         all: bool,
     },
+    #[command(about = "Explain an error or a problem, and how to fix it")]
+    Explain {
+        #[arg(
+            value_name = "NAME",
+            help = "Error code, or command whose kinds of problems to list"
+        )]
+        name: Option<String>,
+        #[arg(value_name = "KIND", help = "Kind of problem of that command")]
+        kind: Option<String>,
+    },
     #[command(about = "Run as the hook of a coding agent")]
     Hook {
         #[command(subcommand)]
@@ -342,12 +354,16 @@ where
     };
     let json = cli.format == Some(Format::Json);
 
-    let Some(cwd) = cwd else {
-        let error = Error::CurrentDirUnavailable;
-        return match cli.command {
-            Command::Hook { .. } => answer_hook(Err(error), "", stdout),
-            _ => report_error(&error, "", json, stderr),
-        };
+    let cwd = match cwd {
+        Some(cwd) => cwd,
+        None if matches!(cli.command, Command::Explain { .. }) => String::new(),
+        None => {
+            let error = Error::CurrentDirUnavailable;
+            return match cli.command {
+                Command::Hook { .. } => answer_hook(Err(error), "", stdout),
+                _ => report_error(&error, "", json, stderr),
+            };
+        }
     };
 
     // Warnings and the start line of the coverage command go to stderr during a check.
@@ -502,6 +518,14 @@ where
                     encode(&response, json, render_rehash),
                 )
             })
+        }
+        Command::Explain { name, kind } => {
+            let request = match (name, kind) {
+                (None, _) => ExplainRequest::All,
+                (Some(name), None) => ExplainRequest::Name(name),
+                (Some(command), Some(kind)) => ExplainRequest::Problem { command, kind },
+            };
+            explain(&request).map(|response| (OK, encode(&response, json, render_explain)))
         }
         Command::Hook {
             agent: HookAgent::ClaudeCode { command },

@@ -1,0 +1,1 @@
+The code of the stale entry was found at one place, but moving the entry there would overlap entries that stay, listed with the problem. Fix those entries first, by relocating, rehashing or removing them, then run `excuse relocate` again.

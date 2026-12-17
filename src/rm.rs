@@ -1,6 +1,7 @@
 use crate::check::{EntryRef, OtherEntry, load_document, make_entry_ref, write_document};
 use crate::error::Error;
 use crate::exit_codes::Status;
+use crate::explain::RmKind;
 use crate::paths;
 use crate::range_match::{RangeMatch, match_range, parse_unique_ranges, range_not_found};
 use crate::warning::Warning;
@@ -57,6 +58,15 @@ pub enum RangeNotFound {
         end: u32,
         entries: Vec<OtherEntry>,
     },
+}
+
+impl RangeNotFound {
+    pub(crate) fn kind(&self) -> RmKind {
+        match self {
+            Self::NotFound { .. } => RmKind::NotFound,
+            Self::Overlap { .. } => RmKind::Overlap,
+        }
+    }
 }
 
 pub fn rm(options: &RmOptions, warn: &mut dyn FnMut(Warning)) -> Result<RmResponse, Error> {

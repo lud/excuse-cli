@@ -1,0 +1,1 @@
+The entry excuses no instrumented line: its range only holds lines the coverage report does not list, such as blank lines or comments, or its file is not in the report at all. Check first that the file is in the coverage report: if the coverage tool skips the file, fix its configuration. Otherwise the entry has nothing left to excuse, and `excuse rm` removes it.

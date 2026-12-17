@@ -1,0 +1,1 @@
+The coverage report exists but cannot be read, usually for lack of permission, or because it is a directory. The cause is given after the error. Fix the permissions, or point `report` in the frontmatter to the report file.

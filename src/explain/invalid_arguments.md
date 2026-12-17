@@ -1,0 +1,1 @@
+The arguments of the command are invalid: an invalid range, a missing reason, an unknown name to explain, or a value the command refuses. The message tells which argument and why. Fix the command line; `excuse <command> --help` describes the arguments of each command.

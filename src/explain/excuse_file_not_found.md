@@ -1,0 +1,1 @@
+No `test-excuses.txt` exists in the current directory or in any of its parents. Run the command from inside the project, give the path of the excuse file with `--exfile`, or create one at the root of the project with `excuse init`.

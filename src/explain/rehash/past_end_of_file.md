@@ -1,0 +1,1 @@
+The range of the entry ends after the last line of its file, so its lines cannot be hashed: the file shrank and the code moved up or was deleted. If the code moved, `excuse relocate` finds it when it did not change; otherwise move the entry with `excuse rm` and `excuse add`, or remove it if the code is gone.

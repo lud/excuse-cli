@@ -1,0 +1,1 @@
+`excuse add` refused the request because at least one of its ranges has a problem, and added nothing: a request is added whole or not at all. Each problem is listed with its range; run `excuse explain add <kind>` for the kinds of problems listed, fix or drop the ranges concerned, then run the same `excuse add` again.

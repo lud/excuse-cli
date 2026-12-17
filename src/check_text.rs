@@ -2,6 +2,7 @@ use std::fmt::Write;
 
 use crate::check::{CheckResponse, CoverageProblemReport, EntryProblemReport, EntryRef};
 use crate::exit_codes::Status;
+use crate::explain::{pointers as pointers_block, problem_pointers};
 
 pub fn render_check(response: &CheckResponse) -> String {
     let status = match response.status {
@@ -30,6 +31,20 @@ pub fn render_check(response: &CheckResponse) -> String {
         response.max_coverage_problems_shown,
         coverage_problem_text,
     );
+    let kinds = response
+        .entry_problems
+        .iter()
+        .map(EntryProblemReport::kind)
+        .chain(
+            response
+                .coverage_problems
+                .iter()
+                .map(CoverageProblemReport::kind),
+        );
+    let pointers = problem_pointers("check", kinds);
+    if !pointers.is_empty() {
+        text.push_str(&pointers_block(&pointers));
+    }
     text
 }
 

@@ -1,0 +1,1 @@
+Two entries share lines of the same file, which an excuse file must not hold; they were most likely written by hand. Merge them into one entry whose range covers both and whose reason covers both: remove them with `excuse rm`, then add the merged range with `excuse add`.

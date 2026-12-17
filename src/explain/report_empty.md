@@ -1,0 +1,1 @@
+The coverage report has no instrumented line at all, so there is nothing to check: the coverage tool ran without collecting coverage, or wrote the report before the tests ran. Generate the report again, and check that the tests run with coverage turned on.

@@ -1,0 +1,1 @@
+The path of the entry is not a regular file: it ends with a slash or leads to a directory, so there is no code to hash. Remove the entry with `excuse rm`, then add the range of the file it is about with `excuse add` and the same reason, if that code still needs an excuse.

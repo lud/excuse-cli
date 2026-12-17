@@ -8,6 +8,7 @@ use crate::error::Error;
 use crate::excuse_document::DocumentError;
 use crate::excuse_formatter::format_path;
 use crate::excuse_parser::parse_raw_range;
+use crate::explain::{pointers as pointers_block, problem_pointers};
 use crate::paths::{self, DiscoveryError};
 use crate::rehash::{RehashEntryProblem, RehashProblem};
 use crate::rm::RangeNotFound;
@@ -53,6 +54,19 @@ pub fn render_error(error: &Error, cwd: &str) -> String {
             cause = source.source();
         }
     }
+    let pointers = match error {
+        Error::AddRefused { problems, .. } => {
+            problem_pointers("add", problems.iter().map(|problem| problem.kind.kind()))
+        }
+        Error::RmRefused { problems, .. } => {
+            problem_pointers("rm", problems.iter().map(RangeNotFound::kind))
+        }
+        Error::RehashRefused { problems, .. } => {
+            problem_pointers("rehash", problems.iter().map(RehashProblem::kind))
+        }
+        _ => vec![error.code().to_string()],
+    };
+    text.push_str(&pointers_block(&pointers));
     if let Error::CoverageCommandFailed {
         output: Some(output),
         ..

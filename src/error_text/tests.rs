@@ -19,13 +19,44 @@ fn abs(relative: &str) -> String {
     format!("{CWD}/{relative}")
 }
 
+// The text of an error without its pointers to `excuse explain`, whose form is checked here and
+// whose content is checked in the `pointers` module.
+fn render(error: &Error, cwd: &str) -> String {
+    without_pointers(&render_error(error, cwd))
+}
+
+fn without_pointers(text: &str) -> String {
+    let (before, after) = text
+        .rsplit_once("\nhow to fix ")
+        .unwrap_or_else(|| panic!("no pointer to excuse explain: {text:?}"));
+    assert!(
+        before.ends_with('\n'),
+        "no blank line before the pointers: {text:?}"
+    );
+    let (heading, mut rest) = after
+        .split_once(":\n")
+        .unwrap_or_else(|| panic!("no heading: {text:?}"));
+    let mut commands = 0;
+    while let Some(line_rest) = rest.strip_prefix("  excuse explain ") {
+        let (_, next) = line_rest
+            .split_once('\n')
+            .unwrap_or_else(|| panic!("no newline after a pointer: {text:?}"));
+        rest = next;
+        commands += 1;
+    }
+    assert!(commands > 0, "no command after the heading: {text:?}");
+    let expected = if commands == 1 { "it" } else { "them" };
+    assert_eq!(heading, expected, "{text:?}");
+    format!("{before}{rest}")
+}
+
 mod single_line_errors {
     use super::*;
 
     #[test]
     fn error_without_cause_is_one_line() {
         assert_eq!(
-            render_error(
+            render(
                 &Error::ExcuseFileMissing {
                     path: abs("custom.txt")
                 },
@@ -34,7 +65,7 @@ mod single_line_errors {
             "error: excuse file custom.txt not found\n"
         );
         assert_eq!(
-            render_error(
+            render(
                 &Error::from(ReportError::NotFound {
                     path: abs("cover/lcov.info")
                 }),
@@ -47,7 +78,7 @@ mod single_line_errors {
     #[test]
     fn error_without_a_path() {
         assert_eq!(
-            render_error(
+            render(
                 &Error::from(ReportError::NotConfigured {
                     missing_format: true,
                     missing_report: true
@@ -61,7 +92,7 @@ mod single_line_errors {
     #[test]
     fn empty_report() {
         assert_eq!(
-            render_error(
+            render(
                 &Error::from(ReportError::Empty {
                     path: abs("cover/lcov.info")
                 }),
@@ -74,7 +105,7 @@ mod single_line_errors {
     #[test]
     fn files_listed_by_the_report() {
         assert_eq!(
-            render_error(
+            render(
                 &Error::from(ReportError::SourceNotFound {
                     path: abs("lib/gone.ex")
                 }),
@@ -83,7 +114,7 @@ mod single_line_errors {
             "error: the coverage report lists lib/gone.ex, which is not a file\n"
         );
         assert_eq!(
-            render_error(
+            render(
                 &Error::from(ReportError::LineZero {
                     path: abs("lib/a.ex")
                 }),
@@ -96,7 +127,7 @@ mod single_line_errors {
     #[test]
     fn excuse_file_that_is_not_a_file() {
         assert_eq!(
-            render_error(
+            render(
                 &Error::from(DiscoveryError::NotAFile {
                     path: abs("test-excuses.txt")
                 }),
@@ -113,7 +144,7 @@ mod paths {
     #[test]
     fn path_above_the_current_directory() {
         assert_eq!(
-            render_error(
+            render(
                 &Error::from(ReportError::NotFound {
                     path: abs("cover/lcov.info")
                 }),
@@ -126,7 +157,7 @@ mod paths {
     #[test]
     fn path_in_another_tree() {
         assert_eq!(
-            render_error(
+            render(
                 &Error::from(ReportError::NotFound {
                     path: "/tmp/build/lcov.info".to_string()
                 }),
@@ -139,7 +170,7 @@ mod paths {
     #[test]
     fn current_directory_itself_is_a_dot() {
         assert_eq!(
-            render_error(
+            render(
                 &Error::from(DiscoveryError::NotFound {
                     start: CWD.to_string()
                 }),
@@ -152,7 +183,7 @@ mod paths {
     #[test]
     fn path_with_spaces_and_unicode() {
         assert_eq!(
-            render_error(
+            render(
                 &Error::ExcuseFileMissing {
                     path: abs("docs été/my excuses.txt")
                 },
@@ -165,7 +196,7 @@ mod paths {
     #[test]
     fn current_directory_at_the_filesystem_root() {
         assert_eq!(
-            render_error(
+            render(
                 &Error::ExcuseFileMissing {
                     path: "/custom.txt".to_string()
                 },
@@ -182,7 +213,7 @@ mod causes {
     #[test]
     fn io_error_is_printed_as_the_cause() {
         assert_eq!(
-            render_error(
+            render(
                 &Error::ExcuseFileUnreadable {
                     path: abs("test-excuses.txt"),
                     source: io_error()
@@ -192,7 +223,7 @@ mod causes {
             "error: cannot read the excuse file test-excuses.txt\n  caused by: permission denied\n"
         );
         assert_eq!(
-            render_error(
+            render(
                 &Error::from(EntryCheckError::Unreadable {
                     path: abs("lib/a.ex"),
                     source: io_error()
@@ -202,7 +233,7 @@ mod causes {
             "error: cannot read lib/a.ex\n  caused by: permission denied\n"
         );
         assert_eq!(
-            render_error(
+            render(
                 &Error::from(DiscoveryError::Unreadable {
                     path: abs("test-excuses.txt"),
                     source: io_error()
@@ -216,7 +247,7 @@ mod causes {
     #[test]
     fn report_errors_with_a_cause() {
         assert_eq!(
-            render_error(
+            render(
                 &Error::from(ReportError::Unreadable {
                     path: abs("cover/lcov.info"),
                     source: io_error()
@@ -226,7 +257,7 @@ mod causes {
             "error: cannot read the coverage report cover/lcov.info\n  caused by: permission denied\n"
         );
         assert_eq!(
-            render_error(
+            render(
                 &Error::from(ReportError::Invalid {
                     path: abs("cover/lcov.info"),
                     source: LcovError::InvalidLineRecord { line: 3 }.into()
@@ -236,7 +267,7 @@ mod causes {
             "error: invalid coverage report cover/lcov.info\n  caused by: line 3: invalid DA record\n"
         );
         assert_eq!(
-            render_error(
+            render(
                 &Error::from(ReportError::SourceUnreadable {
                     path: abs("lib/a.ex"),
                     source: io_error()
@@ -250,7 +281,7 @@ mod causes {
     #[test]
     fn invalid_excuse_file_for_its_encoding_or_its_frontmatter() {
         assert_eq!(
-            render_error(
+            render(
                 &Error::ExcuseFileInvalid {
                     path: abs("test-excuses.txt"),
                     source: DocumentError::NotUtf8
@@ -260,7 +291,7 @@ mod causes {
             "error: invalid excuse file test-excuses.txt\n  caused by: the excuse file is not valid UTF-8\n"
         );
         assert_eq!(
-            render_error(
+            render(
                 &Error::ExcuseFileInvalid {
                     path: abs("test-excuses.txt"),
                     source: DocumentError::Frontmatter(FrontmatterError::MissingVersion)
@@ -270,7 +301,7 @@ mod causes {
             "error: invalid excuse file test-excuses.txt\n  caused by: the frontmatter has no `version`\n"
         );
         assert_eq!(
-            render_error(
+            render(
                 &Error::ExcuseFileInvalid {
                     path: abs("test-excuses.txt"),
                     source: DocumentError::Frontmatter(FrontmatterError::UnknownFormat(
@@ -303,7 +334,7 @@ mod causes {
             ]),
         };
         assert_eq!(
-            render_error(&error, &abs("lib")),
+            render(&error, &abs("lib")),
             "error: invalid excuse file ../test-excuses.txt\n\
              \x20 caused by: the excuse file has 3 invalid lines\n\
              \x20 line 6: missing hash\n\
@@ -327,7 +358,7 @@ mod causes {
             ]),
         };
         assert_eq!(
-            render_error(&error, CWD),
+            render(&error, CWD),
             "error: invalid excuse file test-excuses.txt\n\
              \x20 caused by: the excuse file has 3 invalid lines\n\
              \x20 line 6: invalid range: expected `path:line` or `path:start-end`\n\
@@ -348,7 +379,7 @@ mod causes {
             path: abs("test-excuses.txt"),
             source: DocumentError::InvalidLines(lines),
         };
-        let text = render_error(&error, CWD);
+        let text = render(&error, CWD);
         assert_eq!(text.lines().count(), 502);
         assert!(text.ends_with("  line 500: missing hash\n"), "{text}");
     }
@@ -365,7 +396,7 @@ mod causes {
             },
         ];
         for error in errors {
-            let text = render_error(&error, CWD);
+            let text = render(&error, CWD);
             assert!(text.ends_with('\n') && !text.ends_with("\n\n"), "{text:?}");
         }
     }
@@ -377,11 +408,11 @@ mod review_additions {
     #[test]
     fn command_line_errors_have_no_path() {
         assert_eq!(
-            render_error(&Error::CurrentDirUnavailable, ""),
+            render(&Error::CurrentDirUnavailable, ""),
             "error: cannot use the current directory: it is unavailable or not valid UTF-8\n"
         );
         assert_eq!(
-            render_error(
+            render(
                 &Error::InvalidArguments {
                     message: "unexpected argument '/home/user/proj' found".to_string()
                 },
@@ -425,7 +456,7 @@ mod review_additions {
             source: io::Error::other(Outer),
         };
         assert_eq!(
-            render_error(&error, CWD),
+            render(&error, CWD),
             "error: cannot read the excuse file test-excuses.txt\n\
              \x20 caused by: the read was interrupted\n\
              \x20 caused by: the disk is gone\n"
@@ -487,7 +518,7 @@ mod add_errors {
     // The lines after the first one, for a refusal rendered from `CWD`.
     fn problem_lines(problems: Vec<AddProblem>) -> String {
         let count = problems.len();
-        let text = render_error(&refused(problems), CWD);
+        let text = render(&refused(problems), CWD);
         let noun = if count == 1 { "problem" } else { "problems" };
         let first = format!(
             "error: cannot add to the excuse file test-excuses.txt: the request has {count} {noun}\n"
@@ -501,7 +532,7 @@ mod add_errors {
     #[test]
     fn unwritable_excuse_file() {
         assert_eq!(
-            render_error(
+            render(
                 &Error::ExcuseFileUnwritable {
                     path: abs("test-excuses.txt"),
                     source: io_error()
@@ -511,7 +542,7 @@ mod add_errors {
             "error: cannot write the excuse file test-excuses.txt\n  caused by: permission denied\n"
         );
         assert_eq!(
-            render_error(
+            render(
                 &Error::ExcuseFileUnwritable {
                     path: abs("test-excuses.txt"),
                     source: io_error()
@@ -533,7 +564,7 @@ mod add_errors {
             in_proj("lib/a.ex", (10, 12), overlap(15, &abs("lib/a.ex:12"))),
         ]);
         assert_eq!(
-            render_error(&error, CWD),
+            render(&error, CWD),
             "error: cannot add to the excuse file test-excuses.txt: the request has 2 problems\n\
              \x20 lib/a.ex:3: covered lines: 3\n\
              \x20 lib/a.ex:10-12: overlaps the entry lib/a.ex:12 at line 15\n"
@@ -543,7 +574,7 @@ mod add_errors {
     #[test]
     fn a_single_problem() {
         assert_eq!(
-            render_error(
+            render(
                 &refused(vec![in_proj("lib/a.ex", (3, 3), AddProblemKind::Blank)]),
                 CWD
             ),
@@ -655,7 +686,7 @@ mod add_errors {
             .rev()
             .map(|line| in_proj("lib/a.ex", (line, line), AddProblemKind::Blank))
             .collect();
-        let text = render_error(&refused(problems), CWD);
+        let text = render(&refused(problems), CWD);
         assert_eq!(text.lines().count(), 201);
         assert!(
             text.starts_with(
@@ -675,7 +706,7 @@ mod add_errors {
             in_proj("doc/a.ex", (1, 2), overlap_in_request(&abs("lib/a.ex:2"))),
         ]);
         assert_eq!(
-            render_error(&error, &abs("lib")),
+            render(&error, &abs("lib")),
             "error: cannot add to the excuse file ../test-excuses.txt: the request has 3 problems\n\
              \x20 a.ex:3: no uncovered line to excuse\n\
              \x20 a.ex:10-12: overlaps the entry b.ex:12 at line 15\n\
@@ -707,7 +738,7 @@ mod add_errors {
             ],
         };
         assert_eq!(
-            render_error(&error, cwd),
+            render(&error, cwd),
             "error: cannot add to the excuse file test-excuses.txt: the request has 2 problems\n\
              \x20 lib/a.ex:3: overlaps the entry lib/a.ex:2-3 at line 6\n\
              \x20 \"lib/my file.ex\":1: overlaps \"lib/c#.ex\":1, also in the request\n"
@@ -723,7 +754,7 @@ mod add_errors {
             AddProblemKind::MissingFile,
         )]);
         assert_eq!(
-            render_error(&error, CWD),
+            render(&error, CWD),
             "error: cannot add to the excuse file test-excuses.txt: the request has 1 problem\n\
              \x20 \"lib/say \\\"hi\\\".ex\":2: no such file\n"
         );
@@ -736,7 +767,7 @@ mod add_errors {
             problems: vec![in_proj("lib/a.ex", (3, 3), AddProblemKind::Blank)],
         };
         assert_eq!(
-            render_error(&error, CWD),
+            render(&error, CWD),
             "error: cannot add to the excuse file config/mes excuses été.txt: the request has 1 problem\n\
              \x20 lib/a.ex:3: only blank lines\n"
         );
@@ -795,7 +826,7 @@ mod rm_errors {
             overlap(&abs("lib/a.ex"), (2, 2), &[(6, &abs("lib/a.ex:2-3"))]),
         ]);
         assert_eq!(
-            render_error(&error, CWD),
+            render(&error, CWD),
             "error: cannot remove from the excuse file test-excuses.txt: the request has 2 problems\n\
              \x20 lib/b.ex:7: no entry at this range\n\
              \x20 lib/a.ex:2: no entry at this range, overlaps the entry lib/a.ex:2-3 at line 6\n"
@@ -805,7 +836,7 @@ mod rm_errors {
     #[test]
     fn a_single_problem() {
         assert_eq!(
-            render_error(&refused(vec![not_found(&abs("lib/b.ex"), (7, 9))]), CWD),
+            render(&refused(vec![not_found(&abs("lib/b.ex"), (7, 9))]), CWD),
             "error: cannot remove from the excuse file test-excuses.txt: the request has 1 problem\n\
              \x20 lib/b.ex:7-9: no entry at this range\n"
         );
@@ -823,7 +854,7 @@ mod rm_errors {
             ],
         )]);
         assert_eq!(
-            render_error(&error, CWD),
+            render(&error, CWD),
             "error: cannot remove from the excuse file test-excuses.txt: the request has 1 problem\n\
              \x20 lib/a.ex:2-5: no entry at this range, overlaps the entries lib/a.ex:2-3 at line 6, lib/a.ex:5 at line 7, lib/a.ex:1-9 at line 12\n"
         );
@@ -837,7 +868,7 @@ mod rm_errors {
             overlap(&abs("doc/a.ex"), (2, 2), &[(6, &abs("doc/a.ex:2-3"))]),
         ]);
         assert_eq!(
-            render_error(&error, &abs("lib")),
+            render(&error, &abs("lib")),
             "error: cannot remove from the excuse file ../test-excuses.txt: the request has 3 problems\n\
              \x20 b.ex:7: no entry at this range\n\
              \x20 ../../other/c.ex:1: no entry at this range\n\
@@ -870,7 +901,7 @@ mod rm_errors {
             ],
         };
         assert_eq!(
-            render_error(&error, cwd),
+            render(&error, cwd),
             "error: cannot remove from the excuse file test-excuses.txt: the request has 2 problems\n\
              \x20 lib/a.ex:3: no entry at this range, overlaps the entry lib/a.ex:2-3 at line 6\n\
              \x20 \"lib/c#.ex\":1: no entry at this range\n"
@@ -880,7 +911,7 @@ mod rm_errors {
     #[test]
     fn range_with_a_trailing_slash() {
         assert_eq!(
-            render_error(&refused(vec![not_found(&abs("lib/"), (2, 2))]), CWD),
+            render(&refused(vec![not_found(&abs("lib/"), (2, 2))]), CWD),
             "error: cannot remove from the excuse file test-excuses.txt: the request has 1 problem\n\
              \x20 lib/:2: no entry at this range\n"
         );
@@ -892,7 +923,7 @@ mod rm_errors {
             .rev()
             .map(|line| not_found(&abs("lib/a.ex"), (line, line)))
             .collect();
-        let text = render_error(&refused(problems), CWD);
+        let text = render(&refused(problems), CWD);
         assert_eq!(text.lines().count(), 201);
         assert!(
             text.starts_with(
@@ -975,7 +1006,7 @@ mod rehash_errors {
             }),
         ]);
         assert_eq!(
-            render_error(&error, CWD),
+            render(&error, CWD),
             "error: cannot rehash entries of the excuse file test-excuses.txt: the request has 2 problems\n\
              \x20 lib/b.ex:7: no entry at this range\n\
              \x20 lib/a.ex:2-9 at line 6: past the end of the file, which has 4 lines\n"
@@ -1010,7 +1041,7 @@ mod rehash_errors {
             }),
         ]);
         assert_eq!(
-            render_error(&error, CWD),
+            render(&error, CWD),
             "error: cannot rehash entries of the excuse file test-excuses.txt: the request has 7 problems\n\
              \x20 lib/a.ex:2-5: no entry at this range, overlaps the entries lib/a.ex:2-3 at line 6, lib/a.ex:5 at line 7\n\
              \x20 lib/c.ex:1: no entry at this range, overlaps the entry lib/c.ex:1-2 at line 9\n\
@@ -1030,7 +1061,7 @@ mod rehash_errors {
             },
         )]);
         assert_eq!(
-            render_error(&error, CWD),
+            render(&error, CWD),
             "error: cannot rehash entries of the excuse file test-excuses.txt: the request has 1 problem\n\
              \x20 lib/gone.ex:1-3 at line 6: no such file\n"
         );
@@ -1048,7 +1079,7 @@ mod rehash_errors {
             }),
         ]);
         assert_eq!(
-            render_error(&error, &abs("lib")),
+            render(&error, &abs("lib")),
             "error: cannot rehash entries of the excuse file ../test-excuses.txt: the request has 3 problems\n\
              \x20 b.ex:7: no entry at this range\n\
              \x20 ../doc/gone.ex:1 at line 6: no such file\n\
@@ -1078,7 +1109,7 @@ mod rehash_errors {
             ],
         };
         assert_eq!(
-            render_error(&error, cwd),
+            render(&error, cwd),
             "error: cannot rehash entries of the excuse file test-excuses.txt: the request has 2 problems\n\
              \x20 lib/a.ex:2-3 at line 6: no such file\n\
              \x20 \"lib/c#.ex\":1 at line 7: no such file\n"
@@ -1095,7 +1126,7 @@ mod rehash_errors {
                 })
             })
             .collect();
-        let text = render_error(&refused(problems), CWD);
+        let text = render(&refused(problems), CWD);
         assert_eq!(text.lines().count(), 201);
         assert!(
             text.starts_with(
@@ -1119,11 +1150,11 @@ mod init_errors {
             path: abs("test-excuses.txt"),
         };
         assert_eq!(
-            render_error(&error, CWD),
+            render(&error, CWD),
             "error: excuse file test-excuses.txt already exists\n"
         );
         assert_eq!(
-            render_error(&error, &abs("lib/deep")),
+            render(&error, &abs("lib/deep")),
             "error: excuse file ../../test-excuses.txt already exists\n"
         );
     }
@@ -1134,7 +1165,7 @@ mod init_errors {
             path: abs("my excuses.txt"),
         };
         assert_eq!(
-            render_error(&error, CWD),
+            render(&error, CWD),
             "error: excuse file my excuses.txt already exists\n"
         );
     }
@@ -1168,7 +1199,7 @@ mod coverage_command_errors {
     #[test]
     fn not_configured() {
         assert_eq!(
-            render_error(&Error::CoverageCommandNotConfigured, CWD),
+            render(&Error::CoverageCommandNotConfigured, CWD),
             "error: the excuse file does not configure a coverage command, add coverage_command to its frontmatter\n"
         );
     }
@@ -1176,11 +1207,11 @@ mod coverage_command_errors {
     #[test]
     fn failed_with_an_exit_code_or_a_signal_has_no_cause() {
         assert_eq!(
-            render_error(&failed(Some(3), None, None), CWD),
+            render(&failed(Some(3), None, None), CWD),
             "error: the coverage command failed with exit code 3\n"
         );
         assert_eq!(
-            render_error(&failed(None, Some(15), None), CWD),
+            render(&failed(None, Some(15), None), CWD),
             "error: the coverage command was killed by signal 15\n"
         );
     }
@@ -1188,21 +1219,21 @@ mod coverage_command_errors {
     #[test]
     fn command_that_cannot_start_prints_its_cause() {
         assert_eq!(
-            render_error(&failed(None, None, Some(io_error())), CWD),
+            render(&failed(None, None, Some(io_error())), CWD),
             "error: cannot start the coverage command\n  caused by: permission denied\n"
         );
     }
 
     #[test]
     fn the_command_is_not_printed() {
-        let text = render_error(&failed(Some(1), None, None), CWD);
+        let text = render(&failed(Some(1), None, None), CWD);
         assert!(!text.contains("mix coveralls.lcov"), "{text}");
     }
 
     #[test]
     fn report_not_updated_is_relative_to_the_current_directory() {
         assert_eq!(
-            render_error(
+            render(
                 &Error::CoverageReportNotUpdated {
                     path: abs("cover/lcov.info"),
                     output: None,
@@ -1212,7 +1243,7 @@ mod coverage_command_errors {
             "error: the coverage command did not write the coverage report cover/lcov.info\n"
         );
         assert_eq!(
-            render_error(
+            render(
                 &Error::CoverageReportNotUpdated {
                     path: "/home/user/cover/lcov.info".to_string(),
                     output: None,
@@ -1226,7 +1257,7 @@ mod coverage_command_errors {
     #[test]
     fn failed_with_output_ends_with_it() {
         assert_eq!(
-            render_error(&failed_with_output("compiling\n1 test failed"), CWD),
+            render(&failed_with_output("compiling\n1 test failed"), CWD),
             format!(
                 "error: the coverage command failed with exit code 2\n\n{TAIL}\ncompiling\n1 test failed\n"
             )
@@ -1243,7 +1274,7 @@ mod coverage_command_errors {
             output: Some("partial".to_string()),
         };
         assert_eq!(
-            render_error(&error, CWD),
+            render(&error, CWD),
             format!(
                 "error: cannot start the coverage command\n  caused by: permission denied\n\n{TAIL}\npartial\n"
             )
@@ -1254,7 +1285,7 @@ mod coverage_command_errors {
     fn the_output_is_written_as_the_error_carries_it() {
         let output = "\u{2026} 3 earlier lines left out\n\nindented\n  10%\r100%";
         assert_eq!(
-            render_error(&failed_with_output(output), CWD),
+            render(&failed_with_output(output), CWD),
             format!("error: the coverage command failed with exit code 2\n\n{TAIL}\n{output}\n")
         );
     }
@@ -1263,7 +1294,7 @@ mod coverage_command_errors {
     fn the_paths_inside_the_output_are_left_as_written() {
         let output = format!("{CWD}/cover/lcov.info written");
         assert_eq!(
-            render_error(&failed_with_output(&output), CWD),
+            render(&failed_with_output(&output), CWD),
             format!("error: the coverage command failed with exit code 2\n\n{TAIL}\n{output}\n")
         );
     }
@@ -1271,7 +1302,7 @@ mod coverage_command_errors {
     #[test]
     fn report_not_updated_with_output_ends_with_it() {
         assert_eq!(
-            render_error(
+            render(
                 &Error::CoverageReportNotUpdated {
                     path: abs("cover/lcov.info"),
                     output: Some(format!("written to {}", abs("cover/lcov.info"))),
@@ -1292,7 +1323,7 @@ mod hook_errors {
     #[test]
     fn state_unusable_names_the_path_relative_to_the_current_directory_and_its_cause() {
         assert_eq!(
-            render_error(
+            render(
                 &Error::HookStateUnusable {
                     path: "/tmp/excuse-1000/claude-code/abc/mailbox".to_string(),
                     source: io_error(),
@@ -1306,7 +1337,7 @@ mod hook_errors {
     #[test]
     fn git_unavailable_gives_its_cause() {
         assert_eq!(
-            render_error(
+            render(
                 &Error::GitUnavailable {
                     source: crate::tree_state::GitError::Failed {
                         subcommand: "rev-parse".to_string(),
@@ -1323,7 +1354,7 @@ mod hook_errors {
     #[test]
     fn input_invalid_gives_its_cause() {
         assert_eq!(
-            render_error(
+            render(
                 &Error::HookInputInvalid {
                     source: crate::claude_code_hook::HookInputError::InvalidSessionId,
                 },
@@ -1340,8 +1371,323 @@ mod not_a_git_repository {
     #[test]
     fn text_has_no_cause() {
         assert_eq!(
-            render_error(&Error::NotAGitRepository, CWD),
+            render(&Error::NotAGitRepository, CWD),
             "error: not in a git repository: excuse hooks check nothing outside one\n"
+        );
+    }
+}
+
+mod pointers {
+    use super::*;
+    use crate::add::{AddProblem, AddProblemKind, OtherRange};
+    use crate::check::{EntryRef, OtherEntry};
+    use crate::rehash::{RehashEntryProblem, RehashProblem};
+    use crate::rm::RangeNotFound;
+
+    fn add_problem(lines: (u32, u32), kind: AddProblemKind) -> AddProblem {
+        let path = abs("lib/a.ex");
+        AddProblem {
+            range: format!("{path}:{}-{}", lines.0, lines.1),
+            path,
+            start: lines.0,
+            end: lines.1,
+            kind,
+        }
+    }
+
+    fn add_overlap(line: u32) -> AddProblemKind {
+        AddProblemKind::Overlap {
+            other: OtherEntry {
+                line,
+                range: abs("lib/a.ex:12"),
+            },
+        }
+    }
+
+    fn not_found(start: u32) -> RangeNotFound {
+        RangeNotFound::NotFound {
+            range: abs(&format!("lib/b.ex:{start}")),
+            path: abs("lib/b.ex"),
+            start,
+            end: start,
+        }
+    }
+
+    fn rm_overlap(start: u32) -> RangeNotFound {
+        RangeNotFound::Overlap {
+            range: abs(&format!("lib/a.ex:{start}")),
+            path: abs("lib/a.ex"),
+            start,
+            end: start,
+            entries: vec![OtherEntry {
+                line: 6,
+                range: abs("lib/a.ex:2-3"),
+            }],
+        }
+    }
+
+    fn entry(line: u32) -> EntryRef {
+        EntryRef {
+            line,
+            range: abs("lib/a.ex:2-9"),
+            path: abs("lib/a.ex"),
+            start: 2,
+            end: 9,
+            hash: "c60f8ba575c1".to_string(),
+            reason: "Debug helper".to_string(),
+        }
+    }
+
+    #[test]
+    fn an_error_points_to_its_code() {
+        assert_eq!(
+            render_error(&Error::CoverageCommandNotConfigured, CWD),
+            "error: the excuse file does not configure a coverage command, add coverage_command to its frontmatter\n\
+             \n\
+             how to fix it:\n\
+             \x20 excuse explain coverage_command_not_configured\n"
+        );
+        assert_eq!(
+            render_error(
+                &Error::ExcuseFileMissing {
+                    path: abs("custom.txt")
+                },
+                CWD
+            ),
+            "error: excuse file custom.txt not found\n\
+             \n\
+             how to fix it:\n\
+             \x20 excuse explain excuse_file_missing\n"
+        );
+    }
+
+    #[test]
+    fn errors_wrapped_from_other_steps_point_to_their_own_code() {
+        assert_eq!(
+            render_error(
+                &Error::from(ReportError::NotConfigured {
+                    missing_format: true,
+                    missing_report: true
+                }),
+                CWD
+            ),
+            "error: the excuse file does not configure a coverage report\n\
+             \n\
+             how to fix it:\n\
+             \x20 excuse explain report_not_configured\n"
+        );
+        assert_eq!(
+            render_error(
+                &Error::Discovery(DiscoveryError::NotFound {
+                    start: CWD.to_string()
+                }),
+                CWD
+            ),
+            "error: no test-excuses.txt found in . or its parent directories\n\
+             \n\
+             how to fix it:\n\
+             \x20 excuse explain excuse_file_not_found\n"
+        );
+    }
+
+    #[test]
+    fn the_pointer_comes_after_the_causes() {
+        assert_eq!(
+            render_error(
+                &Error::ExcuseFileUnwritable {
+                    path: abs("test-excuses.txt"),
+                    source: io_error()
+                },
+                CWD
+            ),
+            "error: cannot write the excuse file test-excuses.txt\n\
+             \x20 caused by: permission denied\n\
+             \n\
+             how to fix it:\n\
+             \x20 excuse explain excuse_file_unwritable\n"
+        );
+    }
+
+    #[test]
+    fn the_pointer_comes_after_the_invalid_lines() {
+        let error = Error::ExcuseFileInvalid {
+            path: abs("test-excuses.txt"),
+            source: DocumentError::InvalidLines(vec![LineError {
+                line: 6,
+                error: EntryError::MissingHash,
+            }]),
+        };
+        let text = render_error(&error, CWD);
+        assert!(
+            text.ends_with(
+                "\x20 line 6: missing hash\n\
+                 \n\
+                 how to fix it:\n\
+                 \x20 excuse explain excuse_file_invalid\n"
+            ),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn the_pointer_comes_before_the_output_of_the_coverage_command() {
+        let error = Error::CoverageCommandFailed {
+            command: "mix coveralls.lcov".to_string(),
+            exit_code: Some(2),
+            signal: None,
+            source: None,
+            output: Some("compiling\n1 test failed".to_string()),
+        };
+        assert_eq!(
+            render_error(&error, CWD),
+            "error: the coverage command failed with exit code 2\n\
+             \n\
+             how to fix it:\n\
+             \x20 excuse explain coverage_command_failed\n\
+             \n\
+             End of the output of the coverage command:\n\
+             compiling\n\
+             1 test failed\n"
+        );
+        let error = Error::CoverageReportNotUpdated {
+            path: abs("cover/lcov.info"),
+            output: Some("done".to_string()),
+        };
+        assert_eq!(
+            render_error(&error, CWD),
+            "error: the coverage command did not write the coverage report cover/lcov.info\n\
+             \n\
+             how to fix it:\n\
+             \x20 excuse explain coverage_report_not_updated\n\
+             \n\
+             End of the output of the coverage command:\n\
+             done\n"
+        );
+    }
+
+    #[test]
+    fn errors_of_the_hook() {
+        assert_eq!(
+            render_error(&Error::NotAGitRepository, CWD),
+            "error: not in a git repository: excuse hooks check nothing outside one\n\
+             \n\
+             how to fix it:\n\
+             \x20 excuse explain not_a_git_repository\n"
+        );
+    }
+
+    #[test]
+    fn invalid_arguments_returned_by_a_command() {
+        assert_eq!(
+            render_error(
+                &Error::InvalidArguments {
+                    message: "invalid range `lib/a.ex:0`: invalid line number".to_string()
+                },
+                CWD
+            ),
+            "error: invalid range `lib/a.ex:0`: invalid line number\n\
+             \n\
+             how to fix it:\n\
+             \x20 excuse explain invalid_arguments\n"
+        );
+    }
+
+    #[test]
+    fn a_refusal_of_add_points_to_each_kind_once_in_the_order_of_its_problems() {
+        let error = Error::AddRefused {
+            path: abs("test-excuses.txt"),
+            problems: vec![
+                add_problem((10, 12), add_overlap(15)),
+                add_problem((3, 4), AddProblemKind::Covered { covered: vec![3] }),
+                add_problem((20, 22), add_overlap(16)),
+                add_problem(
+                    (30, 31),
+                    AddProblemKind::OverlapInRequest {
+                        other: OtherRange {
+                            range: abs("lib/a.ex:31"),
+                        },
+                    },
+                ),
+            ],
+        };
+        let text = render_error(&error, CWD);
+        assert!(
+            text.ends_with(
+                "overlaps lib/a.ex:31, also in the request\n\
+                 \n\
+                 how to fix them:\n\
+                 \x20 excuse explain add overlap\n\
+                 \x20 excuse explain add covered\n\
+                 \x20 excuse explain add overlap_in_request\n"
+            ),
+            "{text}"
+        );
+        assert!(!text.contains("excuse explain add_refused"), "{text}");
+    }
+
+    #[test]
+    fn a_refusal_with_a_single_kind() {
+        let error = Error::AddRefused {
+            path: abs("test-excuses.txt"),
+            problems: vec![
+                add_problem((3, 4), AddProblemKind::Blank),
+                add_problem((7, 8), AddProblemKind::Blank),
+            ],
+        };
+        assert_eq!(
+            render_error(&error, CWD),
+            "error: cannot add to the excuse file test-excuses.txt: the request has 2 problems\n\
+             \x20 lib/a.ex:3-4: only blank lines\n\
+             \x20 lib/a.ex:7-8: only blank lines\n\
+             \n\
+             how to fix it:\n\
+             \x20 excuse explain add blank\n"
+        );
+    }
+
+    #[test]
+    fn a_refusal_of_rm() {
+        let error = Error::RmRefused {
+            path: abs("test-excuses.txt"),
+            problems: vec![rm_overlap(2), not_found(7), not_found(9)],
+        };
+        assert_eq!(
+            render_error(&error, CWD),
+            "error: cannot remove from the excuse file test-excuses.txt: the request has 3 problems\n\
+             \x20 lib/a.ex:2: no entry at this range, overlaps the entry lib/a.ex:2-3 at line 6\n\
+             \x20 lib/b.ex:7: no entry at this range\n\
+             \x20 lib/b.ex:9: no entry at this range\n\
+             \n\
+             how to fix them:\n\
+             \x20 excuse explain rm overlap\n\
+             \x20 excuse explain rm not_found\n"
+        );
+    }
+
+    #[test]
+    fn a_refusal_of_rehash_mixes_ranges_and_entries() {
+        let error = Error::RehashRefused {
+            path: abs("test-excuses.txt"),
+            problems: vec![
+                RehashProblem::Entry(RehashEntryProblem::MissingFile { entry: entry(4) }),
+                RehashProblem::RangeNotFound(not_found(7)),
+                RehashProblem::Entry(RehashEntryProblem::PastEndOfFile {
+                    entry: entry(6),
+                    file_lines: 4,
+                }),
+                RehashProblem::Entry(RehashEntryProblem::MissingFile { entry: entry(8) }),
+            ],
+        };
+        let text = render_error(&error, CWD);
+        assert!(
+            text.ends_with(
+                "\n\
+                 how to fix them:\n\
+                 \x20 excuse explain rehash missing_file\n\
+                 \x20 excuse explain rehash not_found\n\
+                 \x20 excuse explain rehash past_end_of_file\n"
+            ),
+            "{text}"
         );
     }
 }

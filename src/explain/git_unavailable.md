@@ -1,0 +1,1 @@
+The Claude Code hook uses git to know whether the working tree changed, and git could not read it: git is not installed, refuses the repository (for its ownership, for example), or failed. The cause is given after the error. Run `git status` in the project to see the problem, and fix it.

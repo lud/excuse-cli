@@ -1,0 +1,1 @@
+The file of the entry does not exist, so there is no code to hash. If the file was renamed or moved, remove the entry with `excuse rm` and add the new range with `excuse add` and the same reason; if it was deleted, remove the entry with `excuse rm`.

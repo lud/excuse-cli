@@ -1,0 +1,1 @@
+A source file named by an entry or by a requested range exists but cannot be read, usually for lack of permission. `excuse` cannot tell whether the entry is sound, so it stops. The cause is given after the error. Fix the permissions of that file.

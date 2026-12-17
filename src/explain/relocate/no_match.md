@@ -1,0 +1,1 @@
+The code of the stale entry was not found anywhere in its file: it changed or was deleted, not only moved. Read the code at the range: if it changed and the reason still holds, record its new lines with `excuse rehash`, or with `excuse rm` and `excuse add` when the lines moved too; if the code is gone or now tested, remove the entry with `excuse rm`.

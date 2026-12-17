@@ -1,0 +1,1 @@
+`excuse init` creates a new excuse file and never overwrites one: something already exists at the path it was asked to create. Keep the existing excuse file and edit its frontmatter instead, or remove it first if it really is to be replaced, or give another path with `--exfile`.

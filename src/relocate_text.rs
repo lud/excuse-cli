@@ -3,6 +3,7 @@ use std::fmt::Write;
 use crate::check::{EntryRef, OtherEntry};
 use crate::check_text::write_list;
 use crate::exit_codes::Status;
+use crate::explain::{pointers as pointers_block, problem_pointers};
 use crate::relocate::{MatchRange, RelocateResponse, Unresolved};
 
 pub fn render_relocate(response: &RelocateResponse) -> String {
@@ -30,6 +31,10 @@ pub fn render_relocate(response: &RelocateResponse) -> String {
         response.max_entry_problems_shown,
         unresolved_text,
     );
+    let pointers = problem_pointers("relocate", response.unresolved.iter().map(Unresolved::kind));
+    if !pointers.is_empty() {
+        text.push_str(&pointers_block(&pointers));
+    }
     text
 }
 

@@ -1,0 +1,1 @@
+The range holds lines that the tests cover, and an excuse is only for untested code. Narrow the range to the uncovered lines, as `excuse check` reports them, or drop it. If the coverage report is out of date, run the tests with coverage first.

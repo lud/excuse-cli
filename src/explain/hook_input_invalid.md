@@ -1,0 +1,1 @@
+`excuse hook claude-code` did not receive the JSON input it expects from Claude Code on its standard input: it could not be read, is not JSON, or lacks a field it needs, such as `session_id`. The command is meant to be run by Claude Code as a hook, not by hand: check the hook configuration in the Claude Code settings, and that nothing else writes to its input.

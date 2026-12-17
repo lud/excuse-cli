@@ -1,0 +1,1 @@
+The path of the entry leads outside the directory of the excuse file, such as `../other/a.ex` or an absolute path elsewhere, and `excuse` only checks the files of its project. The entry was most likely written by hand or copied from another project. Remove it with `excuse rm`, then, if the code is in the project, add its right path with `excuse add` and the same reason.

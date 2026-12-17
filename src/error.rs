@@ -5,6 +5,7 @@ use crate::claude_code_hook::HookInputError;
 use crate::coverage_report::ReportError;
 use crate::entry_checks::EntryCheckError;
 use crate::excuse_document::DocumentError;
+use crate::explain::ErrorCode;
 use crate::paths::DiscoveryError;
 use crate::rehash::RehashProblem;
 use crate::rm::RangeNotFound;
@@ -99,36 +100,42 @@ pub enum Error {
 
 impl Error {
     pub fn code(&self) -> &'static str {
+        self.error_code().into()
+    }
+
+    pub(crate) fn error_code(&self) -> ErrorCode {
         match self {
-            Error::Discovery(DiscoveryError::NotFound { .. }) => "excuse_file_not_found",
-            Error::Discovery(DiscoveryError::NotAFile { .. }) => "excuse_file_not_a_file",
-            Error::Discovery(DiscoveryError::Unreadable { .. }) => "excuse_file_unreadable",
-            Error::ExcuseFileMissing { .. } => "excuse_file_missing",
-            Error::ExcuseFileUnreadable { .. } => "excuse_file_unreadable",
-            Error::ExcuseFileInvalid { .. } => "excuse_file_invalid",
-            Error::Report(ReportError::NotConfigured { .. }) => "report_not_configured",
-            Error::Report(ReportError::NotFound { .. }) => "report_not_found",
-            Error::Report(ReportError::Unreadable { .. }) => "report_unreadable",
-            Error::Report(ReportError::Invalid { .. }) => "report_invalid",
-            Error::Report(ReportError::Empty { .. }) => "report_empty",
-            Error::Report(ReportError::SourceNotFound { .. }) => "report_source_not_found",
-            Error::Report(ReportError::SourceUnreadable { .. }) => "report_source_unreadable",
-            Error::Report(ReportError::LineZero { .. }) => "report_line_zero",
-            Error::Source(EntryCheckError::Unreadable { .. }) => "source_unreadable",
-            Error::CurrentDirUnavailable => "current_dir_unavailable",
-            Error::InvalidArguments { .. } => "invalid_arguments",
-            Error::ExcuseFileUnwritable { .. } => "excuse_file_unwritable",
-            Error::ExcuseFileExists { .. } => "excuse_file_exists",
-            Error::AddRefused { .. } => "add_refused",
-            Error::RmRefused { .. } => "rm_refused",
-            Error::RehashRefused { .. } => "rehash_refused",
-            Error::CoverageCommandNotConfigured => "coverage_command_not_configured",
-            Error::CoverageCommandFailed { .. } => "coverage_command_failed",
-            Error::CoverageReportNotUpdated { .. } => "coverage_report_not_updated",
-            Error::HookStateUnusable { .. } => "hook_state_unusable",
-            Error::HookInputInvalid { .. } => "hook_input_invalid",
-            Error::GitUnavailable { .. } => "git_unavailable",
-            Error::NotAGitRepository => "not_a_git_repository",
+            Error::Discovery(DiscoveryError::NotFound { .. }) => ErrorCode::ExcuseFileNotFound,
+            Error::Discovery(DiscoveryError::NotAFile { .. }) => ErrorCode::ExcuseFileNotAFile,
+            Error::Discovery(DiscoveryError::Unreadable { .. }) => ErrorCode::ExcuseFileUnreadable,
+            Error::ExcuseFileMissing { .. } => ErrorCode::ExcuseFileMissing,
+            Error::ExcuseFileUnreadable { .. } => ErrorCode::ExcuseFileUnreadable,
+            Error::ExcuseFileInvalid { .. } => ErrorCode::ExcuseFileInvalid,
+            Error::Report(ReportError::NotConfigured { .. }) => ErrorCode::ReportNotConfigured,
+            Error::Report(ReportError::NotFound { .. }) => ErrorCode::ReportNotFound,
+            Error::Report(ReportError::Unreadable { .. }) => ErrorCode::ReportUnreadable,
+            Error::Report(ReportError::Invalid { .. }) => ErrorCode::ReportInvalid,
+            Error::Report(ReportError::Empty { .. }) => ErrorCode::ReportEmpty,
+            Error::Report(ReportError::SourceNotFound { .. }) => ErrorCode::ReportSourceNotFound,
+            Error::Report(ReportError::SourceUnreadable { .. }) => {
+                ErrorCode::ReportSourceUnreadable
+            }
+            Error::Report(ReportError::LineZero { .. }) => ErrorCode::ReportLineZero,
+            Error::Source(EntryCheckError::Unreadable { .. }) => ErrorCode::SourceUnreadable,
+            Error::CurrentDirUnavailable => ErrorCode::CurrentDirUnavailable,
+            Error::InvalidArguments { .. } => ErrorCode::InvalidArguments,
+            Error::ExcuseFileUnwritable { .. } => ErrorCode::ExcuseFileUnwritable,
+            Error::ExcuseFileExists { .. } => ErrorCode::ExcuseFileExists,
+            Error::AddRefused { .. } => ErrorCode::AddRefused,
+            Error::RmRefused { .. } => ErrorCode::RmRefused,
+            Error::RehashRefused { .. } => ErrorCode::RehashRefused,
+            Error::CoverageCommandNotConfigured => ErrorCode::CoverageCommandNotConfigured,
+            Error::CoverageCommandFailed { .. } => ErrorCode::CoverageCommandFailed,
+            Error::CoverageReportNotUpdated { .. } => ErrorCode::CoverageReportNotUpdated,
+            Error::HookStateUnusable { .. } => ErrorCode::HookStateUnusable,
+            Error::HookInputInvalid { .. } => ErrorCode::HookInputInvalid,
+            Error::GitUnavailable { .. } => ErrorCode::GitUnavailable,
+            Error::NotAGitRepository => ErrorCode::NotAGitRepository,
         }
     }
 }

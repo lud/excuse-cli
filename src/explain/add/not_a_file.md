@@ -1,0 +1,1 @@
+The path of the range is not a regular file: it ends with a slash or leads to a directory. A range is lines of one file, `path:line` or `path:start-end`. Fix the path, or drop the range from the request.

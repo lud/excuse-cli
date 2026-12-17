@@ -109,7 +109,10 @@ fn error_exits_with_2() {
     assert_eq!(stdout(&output), "");
     assert_eq!(
         stderr(&output),
-        "error: no test-excuses.txt found in . or its parent directories\n"
+        "error: no test-excuses.txt found in . or its parent directories\n\
+         \n\
+         how to fix it:\n\
+         \x20 excuse explain excuse_file_not_found\n"
     );
 }
 
@@ -160,6 +163,22 @@ mod current_directory_that_is_not_utf8 {
         let text = stderr(&output);
         assert!(text.starts_with("error: "), "{text}");
         assert!(text.contains("current directory"), "{text}");
+    }
+
+    #[test]
+    fn explain_does_not_need_it() {
+        let tmp = tempfile::tempdir().expect("creating the temporary directory");
+        let Some(cwd) = odd_directory(&tmp) else {
+            return;
+        };
+        let output = excuse(&cwd, &["explain", "check", "stale"]);
+        assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+        assert_eq!(stderr(&output), "");
+        assert!(
+            stdout(&output).contains("excuse relocate"),
+            "{}",
+            stdout(&output)
+        );
     }
 
     #[test]
@@ -234,7 +253,7 @@ mod current_directory_that_is_not_utf8 {
         assert_eq!(
             answer,
             serde_json::json!({
-                "systemMessage": "excuse: cannot use the current directory: it is unavailable or not valid UTF-8"
+                "systemMessage": "excuse: cannot use the current directory: it is unavailable or not valid UTF-8\n\nhow to fix it:\n  excuse explain current_dir_unavailable"
             })
         );
     }
@@ -283,7 +302,10 @@ fn refused_add_exits_with_2() {
     assert_eq!(
         stderr(&output),
         "error: cannot add to the excuse file ../test-excuses.txt: the request has 1 problem\n\
-         \x20 a.ex:1: covered lines: 1\n"
+         \x20 a.ex:1: covered lines: 1\n\
+         \n\
+         how to fix it:\n\
+         \x20 excuse explain add covered\n"
     );
     assert_eq!(
         fs::read_to_string(tmp.path().join("test-excuses.txt")).expect("reading the excuses"),
@@ -322,7 +344,10 @@ fn refused_rm_exits_with_2() {
     assert_eq!(
         stderr(&output),
         "error: cannot remove from the excuse file ../test-excuses.txt: the request has 1 problem\n\
-         \x20 a.ex:1: no entry at this range\n"
+         \x20 a.ex:1: no entry at this range\n\
+         \n\
+         how to fix it:\n\
+         \x20 excuse explain rm not_found\n"
     );
 }
 

@@ -412,7 +412,7 @@ mod cannot_run_message_text {
         assert_eq!(
             cannot_run_message(&Error::CoverageCommandNotConfigured, CWD),
             format!(
-                "{CANNOT_RUN_INTRO}\n\nerror: the excuse file does not configure a coverage command, add coverage_command to its frontmatter"
+                "{CANNOT_RUN_INTRO}\n\nerror: the excuse file does not configure a coverage command, add coverage_command to its frontmatter\n\nhow to fix it:\n  excuse explain coverage_command_not_configured"
             )
         );
     }
@@ -428,7 +428,7 @@ mod cannot_run_message_text {
                 CWD,
             ),
             format!(
-                "{CANNOT_RUN_INTRO}\n\nerror: cannot read the excuse file test-excuses.txt\n  caused by: permission denied"
+                "{CANNOT_RUN_INTRO}\n\nerror: cannot read the excuse file test-excuses.txt\n  caused by: permission denied\n\nhow to fix it:\n  excuse explain excuse_file_unreadable"
             )
         );
     }
@@ -438,7 +438,7 @@ mod cannot_run_message_text {
         assert_eq!(
             cannot_run_message(&failed(2, Some("compiling\ntest failed: a_test")), CWD),
             format!(
-                "{CANNOT_RUN_INTRO}\n\nerror: the coverage command failed with exit code 2\n\n{TAIL}\ncompiling\ntest failed: a_test"
+                "{CANNOT_RUN_INTRO}\n\nerror: the coverage command failed with exit code 2\n\nhow to fix it:\n  excuse explain coverage_command_failed\n\n{TAIL}\ncompiling\ntest failed: a_test"
             )
         );
     }
@@ -447,7 +447,9 @@ mod cannot_run_message_text {
     fn a_failed_command_without_output_has_no_output_section() {
         assert_eq!(
             cannot_run_message(&failed(2, None), CWD),
-            format!("{CANNOT_RUN_INTRO}\n\nerror: the coverage command failed with exit code 2")
+            format!(
+                "{CANNOT_RUN_INTRO}\n\nerror: the coverage command failed with exit code 2\n\nhow to fix it:\n  excuse explain coverage_command_failed"
+            )
         );
     }
 
@@ -457,7 +459,7 @@ mod cannot_run_message_text {
         assert_eq!(
             cannot_run_message(&failed(1, Some(output)), CWD),
             format!(
-                "{CANNOT_RUN_INTRO}\n\nerror: the coverage command failed with exit code 1\n\n{TAIL}\n{output}"
+                "{CANNOT_RUN_INTRO}\n\nerror: the coverage command failed with exit code 1\n\nhow to fix it:\n  excuse explain coverage_command_failed\n\n{TAIL}\n{output}"
             )
         );
     }
@@ -470,13 +472,13 @@ mod cannot_run_message_text {
                 CWD
             ),
             format!(
-                "{CANNOT_RUN_INTRO}\n\nerror: the coverage command did not write the coverage report cover/lcov.info\n\n{TAIL}\ncoverage written to other/lcov.info"
+                "{CANNOT_RUN_INTRO}\n\nerror: the coverage command did not write the coverage report cover/lcov.info\n\nhow to fix it:\n  excuse explain coverage_report_not_updated\n\n{TAIL}\ncoverage written to other/lcov.info"
             )
         );
         assert_eq!(
             cannot_run_message(&not_updated(None), CWD),
             format!(
-                "{CANNOT_RUN_INTRO}\n\nerror: the coverage command did not write the coverage report cover/lcov.info"
+                "{CANNOT_RUN_INTRO}\n\nerror: the coverage command did not write the coverage report cover/lcov.info\n\nhow to fix it:\n  excuse explain coverage_report_not_updated"
             )
         );
     }
@@ -493,7 +495,7 @@ mod cannot_run_message_text {
         assert_eq!(
             cannot_run_message(&error, CWD),
             format!(
-                "{CANNOT_RUN_INTRO}\n\nerror: the coverage command was killed by signal 9\n\n{TAIL}\nrunning"
+                "{CANNOT_RUN_INTRO}\n\nerror: the coverage command was killed by signal 9\n\nhow to fix it:\n  excuse explain coverage_command_failed\n\n{TAIL}\nrunning"
             )
         );
     }
@@ -502,11 +504,11 @@ mod cannot_run_message_text {
     fn the_system_message_leaves_the_output_out() {
         assert_eq!(
             system_message(&failed(2, Some("compiling\ntest failed: a_test")), CWD),
-            "excuse: the coverage command failed with exit code 2"
+            "excuse: the coverage command failed with exit code 2\n\nhow to fix it:\n  excuse explain coverage_command_failed"
         );
         assert_eq!(
             system_message(&not_updated(Some("coverage written elsewhere")), CWD),
-            "excuse: the coverage command did not write the coverage report cover/lcov.info"
+            "excuse: the coverage command did not write the coverage report cover/lcov.info\n\nhow to fix it:\n  excuse explain coverage_report_not_updated"
         );
     }
 }
@@ -536,8 +538,8 @@ mod check_command {
     const WAY_OUT_RELEASE: &str =
         "If you cannot fix the problems, explain why and end your turn without changing files.";
     const WAY_OUT_REPEAT: &str = "If you cannot fix the problems, report why.";
-    const FAILED_3: &str = "error: the coverage command failed with exit code 3\n\nEnd of the output of the coverage command:\ncompiling\nboom";
-    const FAILED_3_MESSAGE: &str = "excuse: the coverage command failed with exit code 3";
+    const FAILED_3: &str = "error: the coverage command failed with exit code 3\n\nhow to fix it:\n  excuse explain coverage_command_failed\n\nEnd of the output of the coverage command:\ncompiling\nboom";
+    const FAILED_3_MESSAGE: &str = "excuse: the coverage command failed with exit code 3\n\nhow to fix it:\n  excuse explain coverage_command_failed";
 
     fn excuse_file(command: &str, entries: &str) -> String {
         format!(
@@ -865,13 +867,13 @@ mod check_command {
             assert_eq!(
                 project.stop(),
                 told(
-                    "excuse: the coverage command did not write the coverage report cover/lcov.info"
+                    "excuse: the coverage command did not write the coverage report cover/lcov.info\n\nhow to fix it:\n  excuse explain coverage_report_not_updated"
                 )
             );
             assert_eq!(
                 project.messages(),
                 [format!(
-                    "{ERROR_INTRO}\n\nerror: the coverage command did not write the coverage report cover/lcov.info\n\nEnd of the output of the coverage command:\ncoverage written to other/lcov.info"
+                    "{ERROR_INTRO}\n\nerror: the coverage command did not write the coverage report cover/lcov.info\n\nhow to fix it:\n  excuse explain coverage_report_not_updated\n\nEnd of the output of the coverage command:\ncoverage written to other/lcov.info"
                 )]
             );
         }
@@ -884,7 +886,7 @@ mod check_command {
             assert_eq!(
                 project.messages(),
                 [format!(
-                    "{ERROR_INTRO}\n\nerror: the coverage command failed with exit code 3\n\nEnd of the output of the coverage command:\n\u{2026} 30 earlier lines left out\n{}",
+                    "{ERROR_INTRO}\n\nerror: the coverage command failed with exit code 3\n\nhow to fix it:\n  excuse explain coverage_command_failed\n\nEnd of the output of the coverage command:\n\u{2026} 30 earlier lines left out\n{}",
                     kept.join("\n")
                 )]
             );
@@ -897,12 +899,14 @@ mod check_command {
             let project = Project::around(tmp);
             assert_eq!(
                 project.stop(),
-                told("excuse: no test-excuses.txt found in . or its parent directories")
+                told(
+                    "excuse: no test-excuses.txt found in . or its parent directories\n\nhow to fix it:\n  excuse explain excuse_file_not_found"
+                )
             );
             assert_eq!(
                 project.messages(),
                 [format!(
-                    "{ERROR_INTRO}\n\nerror: no test-excuses.txt found in . or its parent directories"
+                    "{ERROR_INTRO}\n\nerror: no test-excuses.txt found in . or its parent directories\n\nhow to fix it:\n  excuse explain excuse_file_not_found"
                 )]
             );
         }
@@ -1584,7 +1588,7 @@ mod check_command {
             assert_eq!(
                 project.stop(),
                 sent_back(format!(
-                    "{ERROR_INTRO}\n{}\n\nerror: no test-excuses.txt found in . or its parent directories",
+                    "{ERROR_INTRO}\n{}\n\nerror: no test-excuses.txt found in . or its parent directories\n\nhow to fix it:\n  excuse explain excuse_file_not_found",
                     count_line(1, 5)
                 ))
             );
@@ -1694,19 +1698,19 @@ mod check_command {
             assert_eq!(
                 project.hook(r#"{"session_id":"abc"}"#),
                 told(
-                    "excuse: invalid input from Claude Code\n  caused by: no hook_event_name string"
+                    "excuse: invalid input from Claude Code\n  caused by: no hook_event_name string\n\nhow to fix it:\n  excuse explain hook_input_invalid"
                 )
             );
             assert_eq!(
                 project.messages(),
                 [format!(
-                    "{ERROR_INTRO}\n\nerror: invalid input from Claude Code\n  caused by: no hook_event_name string"
+                    "{ERROR_INTRO}\n\nerror: invalid input from Claude Code\n  caused by: no hook_event_name string\n\nhow to fix it:\n  excuse explain hook_input_invalid"
                 )]
             );
             assert_eq!(
                 project.hook(r#"{"session_id":"a b","hook_event_name":"Stop"}"#),
                 told(
-                    "excuse: invalid input from Claude Code\n  caused by: session_id must be 1 to 128 ASCII letters, digits, - or _"
+                    "excuse: invalid input from Claude Code\n  caused by: session_id must be 1 to 128 ASCII letters, digits, - or _\n\nhow to fix it:\n  excuse explain hook_input_invalid"
                 )
             );
             assert_eq!(project.messages(), Vec::<String>::new());
@@ -1818,7 +1822,7 @@ mod check_command {
 
         fn invalid(cause: &str) -> CheckHookAnswer {
             told(format!(
-                "excuse: invalid input from Claude Code\n  caused by: {cause}"
+                "excuse: invalid input from Claude Code\n  caused by: {cause}\n\nhow to fix it:\n  excuse explain hook_input_invalid"
             ))
         }
 
@@ -1982,7 +1986,7 @@ mod check_command {
             assert_eq!(
                 project.hook(r#"{"session_id":"abc"}"#),
                 told(format!(
-                    "excuse: invalid input from Claude Code\n  caused by: no hook_event_name string\n\nexcuse: cannot use the state of the hook at ../temp/excuse-{}\n  caused by: can be written by other users",
+                    "excuse: invalid input from Claude Code\n  caused by: no hook_event_name string\n\nhow to fix it:\n  excuse explain hook_input_invalid\n\nexcuse: cannot use the state of the hook at ../temp/excuse-{}\n  caused by: can be written by other users\n\nhow to fix it:\n  excuse explain hook_state_unusable",
                     project.uid
                 ))
             );
@@ -1998,7 +2002,7 @@ mod check_command {
             let message = message_of(&answer);
             assert!(
                 message.starts_with(&format!(
-                    "excuse: invalid input from Claude Code\n  caused by: no hook_event_name string\n\nexcuse: cannot use the state of the hook at {}/mailbox\n  caused by: ",
+                    "excuse: invalid input from Claude Code\n  caused by: no hook_event_name string\n\nhow to fix it:\n  excuse explain hook_input_invalid\n\nexcuse: cannot use the state of the hook at {}/mailbox\n  caused by: ",
                     project.shown_session()
                 )),
                 "{message}"
@@ -2012,7 +2016,7 @@ mod check_command {
             assert_eq!(
                 project.messages(),
                 [format!(
-                    "{ERROR_INTRO}\n\nerror: invalid input from Claude Code\n  caused by: agent_id must be 1 to 128 ASCII letters, digits, - or _"
+                    "{ERROR_INTRO}\n\nerror: invalid input from Claude Code\n  caused by: agent_id must be 1 to 128 ASCII letters, digits, - or _\n\nhow to fix it:\n  excuse explain hook_input_invalid"
                 )]
             );
             assert!(!fs::exists(format!("{}/agents", project.session("abc"))).expect("looking"));
@@ -2280,12 +2284,14 @@ mod check_command {
 
         fn invalid(cause: &str) -> CheckHookAnswer {
             told(format!(
-                "excuse: invalid input from Claude Code\n  caused by: {cause}"
+                "excuse: invalid input from Claude Code\n  caused by: {cause}\n\nhow to fix it:\n  excuse explain hook_input_invalid"
             ))
         }
 
         fn invalid_message(cause: &str) -> String {
-            format!("{ERROR_INTRO}\n\nerror: invalid input from Claude Code\n  caused by: {cause}")
+            format!(
+                "{ERROR_INTRO}\n\nerror: invalid input from Claude Code\n  caused by: {cause}\n\nhow to fix it:\n  excuse explain hook_input_invalid"
+            )
         }
 
         #[test]
@@ -2474,9 +2480,8 @@ mod check_command {
         use super::*;
 
         const INTRO: &str = "excuse hook claude-code check cannot work in this project, so the coverage of the code will not be checked. Fix it if it belongs to the current work, otherwise report it.";
-        const NOT_A_REPOSITORY: &str =
-            "error: not in a git repository: excuse hooks check nothing outside one";
-        const NO_COMMAND: &str = "error: the excuse file does not configure a coverage command, add coverage_command to its frontmatter";
+        const NOT_A_REPOSITORY: &str = "error: not in a git repository: excuse hooks check nothing outside one\n\nhow to fix it:\n  excuse explain not_a_git_repository";
+        const NO_COMMAND: &str = "error: the excuse file does not configure a coverage command, add coverage_command to its frontmatter\n\nhow to fix it:\n  excuse explain coverage_command_not_configured";
         const WITHOUT_COMMAND: &str =
             "+++\nversion = 1\nformat = \"lcov\"\nreport = \"cover/lcov.info\"\n+++\n";
 
@@ -2786,7 +2791,7 @@ mod check_command {
                 fs::set_permissions(project.root(), fs::Permissions::from_mode(0o777))
                     .expect("setting the mode");
                 let refused = format!(
-                    "error: cannot use the state of the hook at ../temp/excuse-{}\n  caused by: can be written by other users",
+                    "error: cannot use the state of the hook at ../temp/excuse-{}\n  caused by: can be written by other users\n\nhow to fix it:\n  excuse explain hook_state_unusable",
                     project.uid
                 );
                 assert_eq!(
@@ -2839,7 +2844,9 @@ mod check_command {
             use super::*;
 
             fn invalid(cause: &str) -> String {
-                format!("error: invalid input from Claude Code\n  caused by: {cause}")
+                format!(
+                    "error: invalid input from Claude Code\n  caused by: {cause}\n\nhow to fix it:\n  excuse explain hook_input_invalid"
+                )
             }
 
             fn only_told(problems: &[&str]) -> VerifyAnswer {

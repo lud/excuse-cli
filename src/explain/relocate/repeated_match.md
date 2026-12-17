@@ -1,0 +1,1 @@
+The code of this stale entry and of the other candidates listed was found at the same place, as with duplicate entries or entries holding the same code, so none of them moves. Remove the duplicates with `excuse rm`, keeping one entry, then run `excuse relocate` again.

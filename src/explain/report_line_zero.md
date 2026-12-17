@@ -1,0 +1,1 @@
+The coverage report lists a line 0, which no source file has: lines start at 1. The report is broken or comes from a tool that counts lines from 0. Generate the report again, and check the coverage tool.

@@ -1,0 +1,1 @@
+The frontmatter of the excuse file does not say where the coverage report is: it lacks `format`, `report`, or both. Add them, for example `format = "lcov"` and `report = "cover/lcov.info"`; `report` is relative to the directory of the excuse file, and the supported formats are listed by `excuse init --help`. `excuse add --force` works without a report.

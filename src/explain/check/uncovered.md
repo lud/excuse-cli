@@ -1,0 +1,1 @@
+These lines are not covered by the tests and no entry excuses them. Ask why the code is there: if it answers a real need, write a test that runs it; if it handles a case that cannot happen or is not needed, remove it. Only code that must exist and that no test can reach gets an excuse, with `excuse add <range> <reason>` and a reason saying why it cannot be tested.

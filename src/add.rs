@@ -10,6 +10,7 @@ use crate::excuse_entry::Entry;
 use crate::excuse_formatter::format_path;
 use crate::excuse_parser::parse_raw_range;
 use crate::exit_codes::Status;
+use crate::explain::AddKind;
 use crate::paths;
 use crate::warning::Warning;
 
@@ -70,7 +71,7 @@ impl serde::Serialize for AddProblem {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeMap;
         let mut map = serializer.serialize_map(None)?;
-        map.serialize_entry("kind", self.kind.name())?;
+        map.serialize_entry("kind", <&str>::from(self.kind.kind()))?;
         map.serialize_entry("range", &self.range)?;
         map.serialize_entry("path", &self.path)?;
         map.serialize_entry("start", &self.start)?;
@@ -93,17 +94,17 @@ impl serde::Serialize for AddProblem {
 }
 
 impl AddProblemKind {
-    fn name(&self) -> &'static str {
+    pub(crate) fn kind(&self) -> AddKind {
         match self {
-            AddProblemKind::OutsideRoot => "outside_root",
-            AddProblemKind::NotAFile => "not_a_file",
-            AddProblemKind::MissingFile => "missing_file",
-            AddProblemKind::PastEndOfFile { .. } => "past_end_of_file",
-            AddProblemKind::Blank => "blank",
-            AddProblemKind::Covered { .. } => "covered",
-            AddProblemKind::NothingToExcuse => "nothing_to_excuse",
-            AddProblemKind::Overlap { .. } => "overlap",
-            AddProblemKind::OverlapInRequest { .. } => "overlap_in_request",
+            AddProblemKind::OutsideRoot => AddKind::OutsideRoot,
+            AddProblemKind::NotAFile => AddKind::NotAFile,
+            AddProblemKind::MissingFile => AddKind::MissingFile,
+            AddProblemKind::PastEndOfFile { .. } => AddKind::PastEndOfFile,
+            AddProblemKind::Blank => AddKind::Blank,
+            AddProblemKind::Covered { .. } => AddKind::Covered,
+            AddProblemKind::NothingToExcuse => AddKind::NothingToExcuse,
+            AddProblemKind::Overlap { .. } => AddKind::Overlap,
+            AddProblemKind::OverlapInRequest { .. } => AddKind::OverlapInRequest,
         }
     }
 }

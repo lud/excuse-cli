@@ -64,6 +64,16 @@ fn json_line(text: &str) -> Value {
     serde_json::from_str(text).expect("valid JSON")
 }
 
+// The pointers to `excuse explain` that end the text of an error or of problems.
+fn how_to_fix(commands: &[&str]) -> String {
+    let heading = if commands.len() == 1 { "it" } else { "them" };
+    let lines: String = commands
+        .iter()
+        .map(|command| format!("  excuse explain {command}\n"))
+        .collect();
+    format!("\nhow to fix {heading}:\n{lines}")
+}
+
 fn assert_ends_with_one_newline(text: &str, args: &[&str]) {
     assert!(
         text.ends_with('\n') && !text.ends_with("\n\n"),
@@ -111,7 +121,10 @@ mod check_text_output {
              entry_problems: 0\n\
              coverage_problems: 1\n\
              \x20 - kind: uncovered\n\
-             \x20   range: lib/a.ex:2-3\n"
+             \x20   range: lib/a.ex:2-3\n\
+             \n\
+             how to fix it:\n\
+             \x20 excuse explain check uncovered\n"
         );
         assert_eq!(output.stderr, "");
     }
@@ -234,7 +247,13 @@ mod global_options {
 
         let output = excuse(&cwd, &["-f", "test-excuses.txt", "check", "-f", "nope.txt"]);
         assert_eq!(output.code, CANNOT_RUN);
-        assert_eq!(output.stderr, "error: excuse file nope.txt not found\n");
+        assert_eq!(
+            output.stderr,
+            format!(
+                "error: excuse file nope.txt not found\n{}",
+                how_to_fix(&["excuse_file_missing"])
+            )
+        );
     }
 
     #[test]
@@ -305,7 +324,10 @@ mod errors {
         assert_eq!(output.stdout, "");
         assert_eq!(
             output.stderr,
-            "error: no test-excuses.txt found in . or its parent directories\n"
+            format!(
+                "error: no test-excuses.txt found in . or its parent directories\n{}",
+                how_to_fix(&["excuse_file_not_found"])
+            )
         );
     }
 
@@ -336,7 +358,10 @@ mod errors {
             output.stderr,
             "error: invalid excuse file ../test-excuses.txt\n\
              \x20 caused by: the excuse file has 1 invalid lines\n\
-             \x20 line 6: invalid hash: \"nothash\"\n"
+             \x20 line 6: invalid hash: \"nothash\"\n\
+             \n\
+             how to fix it:\n\
+             \x20 excuse explain excuse_file_invalid\n"
         );
     }
 
@@ -346,7 +371,13 @@ mod errors {
         let output = excuse(&tmp.path("proj"), &["-f", "nope.txt", "check"]);
         assert_eq!(output.code, CANNOT_RUN);
         assert_eq!(output.stdout, "");
-        assert_eq!(output.stderr, "error: excuse file nope.txt not found\n");
+        assert_eq!(
+            output.stderr,
+            format!(
+                "error: excuse file nope.txt not found\n{}",
+                how_to_fix(&["excuse_file_missing"])
+            )
+        );
 
         let output = excuse(
             &tmp.path("proj"),
@@ -372,7 +403,10 @@ mod errors {
         assert_eq!(
             output.stderr,
             "error: invalid excuse file ../test-excuses.txt\n\
-             \x20 caused by: unknown coverage format \"cobertura\" in the frontmatter, supported formats: lcov\n"
+             \x20 caused by: unknown coverage format \"cobertura\" in the frontmatter, supported formats: lcov\n\
+             \n\
+             how to fix it:\n\
+             \x20 excuse explain excuse_file_invalid\n"
         );
 
         let output = excuse(&tmp.path("proj/lib"), &["check", "--format", "json"]);
@@ -391,7 +425,10 @@ mod errors {
         assert_eq!(output.code, CANNOT_RUN);
         assert_eq!(
             output.stderr,
-            "error: coverage report cover/lcov.info not found\n"
+            format!(
+                "error: coverage report cover/lcov.info not found\n{}",
+                how_to_fix(&["report_not_found"])
+            )
         );
     }
 }
@@ -449,7 +486,10 @@ mod warnings {
         assert_eq!(
             output.stderr,
             "warning: unknown key `colour` in the frontmatter of the excuse file\n\
-             error: the excuse file does not configure a coverage report\n"
+             error: the excuse file does not configure a coverage report\n\
+             \n\
+             how to fix it:\n\
+             \x20 excuse explain report_not_configured\n"
         );
     }
 
@@ -640,7 +680,8 @@ mod help_and_version {
         assert_eq!(
             listed_commands(&help),
             [
-                "init", "check", "show", "add", "rm", "relocate", "rehash", "hook", "help"
+                "init", "check", "show", "add", "rm", "relocate", "rehash", "explain", "hook",
+                "help"
             ],
             "{help}"
         );
@@ -713,6 +754,10 @@ mod help_and_version {
             (
                 "rehash",
                 "Record the hash of the current code of entries whose code changed",
+            ),
+            (
+                "explain",
+                "Explain an error or a problem, and how to fix it",
             ),
             ("hook", "Run as the hook of a coding agent"),
         ] {
@@ -894,7 +939,7 @@ mod help_and_version {
             "Format of the coverage report (supported formats: {})",
             crate::coverage_format::CoverageFormat::names().join(", ")
         );
-        let cases: [(Option<&str>, &str, &str, Option<&str>); 14] = [
+        let cases: [(Option<&str>, &str, &str, Option<&str>); 16] = [
             (
                 None,
                 "format",
@@ -978,6 +1023,18 @@ mod help_and_version {
                 "all",
                 "Rehash every entry of the excuse file",
                 None,
+            ),
+            (
+                Some("explain"),
+                "name",
+                "Error code, or command whose kinds of problems to list",
+                Some("NAME"),
+            ),
+            (
+                Some("explain"),
+                "kind",
+                "Kind of problem of that command",
+                Some("KIND"),
             ),
         ];
         for (name, id, help, value_name) in cases {
@@ -1369,7 +1426,10 @@ mod add_command {
         assert_eq!(output.stdout, "");
         assert_eq!(
             output.stderr,
-            "error: coverage report cover/lcov.info not found\n"
+            format!(
+                "error: coverage report cover/lcov.info not found\n{}",
+                how_to_fix(&["report_not_found"])
+            )
         );
         assert_unchanged(&tmp, "");
 
@@ -1456,7 +1516,7 @@ mod add_command {
             assert_eq!(output.stdout, "", "args {args:?}");
             assert_eq!(
                 output.stderr,
-                format!("error: {message}\n"),
+                format!("error: {message}\n{}", how_to_fix(&["invalid_arguments"])),
                 "args {args:?}"
             );
 
@@ -1485,7 +1545,10 @@ mod add_command {
         assert_eq!(output.code, CANNOT_RUN);
         assert_eq!(
             output.stderr,
-            "error: the reason is missing: the last argument `lib/a.ex:2` is a range\n"
+            format!(
+                "error: the reason is missing: the last argument `lib/a.ex:2` is a range\n{}",
+                how_to_fix(&["invalid_arguments"])
+            )
         );
     }
 
@@ -1502,7 +1565,11 @@ mod add_command {
             output.stderr,
             "error: cannot add to the excuse file test-excuses.txt: the request has 2 problems\n\
              \x20 lib/a.ex:3: overlaps the entry lib/a.ex:2-3 at line 6\n\
-             \x20 lib/a.ex:1: covered lines: 1\n"
+             \x20 lib/a.ex:1: covered lines: 1\n\
+             \n\
+             how to fix them:\n\
+             \x20 excuse explain add overlap\n\
+             \x20 excuse explain add covered\n"
         );
         assert_unchanged(&tmp, &format!("lib/a.ex:2-3 {A_B} a reason\n"));
     }
@@ -1527,7 +1594,12 @@ mod add_command {
             "error: cannot add to the excuse file ../test-excuses.txt: the request has 3 problems\n\
              \x20 a.ex:3: overlaps the entry a.ex:2-3 at line 6\n\
              \x20 a.ex:1: covered lines: 1\n\
-             \x20 ../other/a.ex:1: no such file\n"
+             \x20 ../other/a.ex:1: no such file\n\
+             \n\
+             how to fix them:\n\
+             \x20 excuse explain add overlap\n\
+             \x20 excuse explain add covered\n\
+             \x20 excuse explain add missing_file\n"
         );
     }
 
@@ -1589,7 +1661,10 @@ mod add_command {
         assert_eq!(output.stdout, "");
         assert_eq!(
             output.stderr,
-            "error: cannot write the excuse file test-excuses.txt\n  caused by: permission denied\n"
+            format!(
+                "error: cannot write the excuse file test-excuses.txt\n  caused by: permission denied\n{}",
+                how_to_fix(&["excuse_file_unwritable"])
+            )
         );
 
         let output = excuse(
@@ -1920,7 +1995,11 @@ mod rm_command {
             output.stderr,
             "error: cannot remove from the excuse file test-excuses.txt: the request has 2 problems\n\
              \x20 lib/a.ex:9: no entry at this range\n\
-             \x20 lib/a.ex:3: no entry at this range, overlaps the entry lib/a.ex:2-3 at line 6\n"
+             \x20 lib/a.ex:3: no entry at this range, overlaps the entry lib/a.ex:2-3 at line 6\n\
+             \n\
+             how to fix them:\n\
+             \x20 excuse explain rm not_found\n\
+             \x20 excuse explain rm overlap\n"
         );
         assert_eq!(
             excuses(&tmp),
@@ -1937,7 +2016,11 @@ mod rm_command {
             output.stderr,
             "error: cannot remove from the excuse file ../test-excuses.txt: the request has 2 problems\n\
              \x20 a.ex:3: no entry at this range, overlaps the entry a.ex:2-3 at line 6\n\
-             \x20 ../other.ex:1: no entry at this range\n"
+             \x20 ../other.ex:1: no entry at this range\n\
+             \n\
+             how to fix them:\n\
+             \x20 excuse explain rm overlap\n\
+             \x20 excuse explain rm not_found\n"
         );
     }
 
@@ -2014,7 +2097,10 @@ mod rm_command {
         assert_eq!(output.stdout, "");
         assert_eq!(
             output.stderr,
-            "error: invalid range `lib/a.ex:0`: invalid line number\n"
+            format!(
+                "error: invalid range `lib/a.ex:0`: invalid line number\n{}",
+                how_to_fix(&["invalid_arguments"])
+            )
         );
         assert_eq!(
             excuses(&tmp),
@@ -2044,7 +2130,10 @@ mod rm_command {
         assert_eq!(output.stdout, "");
         assert_eq!(
             output.stderr,
-            "error: cannot write the excuse file test-excuses.txt\n  caused by: permission denied\n"
+            format!(
+                "error: cannot write the excuse file test-excuses.txt\n  caused by: permission denied\n{}",
+                how_to_fix(&["excuse_file_unwritable"])
+            )
         );
     }
 
@@ -2406,7 +2495,11 @@ mod rehash_command {
             output.stderr,
             "error: cannot rehash entries of the excuse file test-excuses.txt: the request has 2 problems\n\
              \x20 lib/a.ex:9: no entry at this range\n\
-             \x20 lib/a.ex:3: no entry at this range, overlaps the entry lib/a.ex:2-3 at line 6\n"
+             \x20 lib/a.ex:3: no entry at this range, overlaps the entry lib/a.ex:2-3 at line 6\n\
+             \n\
+             how to fix them:\n\
+             \x20 excuse explain rehash not_found\n\
+             \x20 excuse explain rehash overlap\n"
         );
         assert_eq!(
             excuses(&tmp),
@@ -2426,7 +2519,11 @@ mod rehash_command {
             output.stderr,
             "error: cannot rehash entries of the excuse file ../test-excuses.txt: the request has 2 problems\n\
              \x20 gone.ex:1 at line 6: no such file\n\
-             \x20 a.ex:4-6 at line 7: past the end of the file, which has 4 lines\n"
+             \x20 a.ex:4-6 at line 7: past the end of the file, which has 4 lines\n\
+             \n\
+             how to fix them:\n\
+             \x20 excuse explain rehash missing_file\n\
+             \x20 excuse explain rehash past_end_of_file\n"
         );
     }
 
@@ -2485,7 +2582,10 @@ mod rehash_command {
         assert_eq!(output.stdout, "");
         assert_eq!(
             output.stderr,
-            "error: cannot write the excuse file test-excuses.txt\n  caused by: permission denied\n"
+            format!(
+                "error: cannot write the excuse file test-excuses.txt\n  caused by: permission denied\n{}",
+                how_to_fix(&["excuse_file_unwritable"])
+            )
         );
     }
 
@@ -2503,7 +2603,7 @@ mod rehash_command {
             "{}",
             output.stderr
         );
-        assert_eq!(output.stderr.lines().count(), 2, "{}", output.stderr);
+        assert_eq!(output.stderr.lines().count(), 5, "{}", output.stderr);
         assert_eq!(
             excuses(&tmp),
             format!("{FRONTMATTER}lib/a.ex:2-3 {OLD} Debug helper\nlib/x.ex:1 {OLD} other file\n")
@@ -2768,7 +2868,10 @@ mod relocate_command {
              \x20 - kind: no_match\n\
              \x20   entry: lib/gone.ex:1\n\
              \x20   line: 7\n\
-             \x20   reason: Unreachable\n"
+             \x20   reason: Unreachable\n\
+             \n\
+             how to fix it:\n\
+             \x20 excuse explain relocate no_match\n"
         );
         assert_eq!(output.stderr, "");
         assert_eq!(
@@ -2829,7 +2932,7 @@ mod relocate_command {
         assert_eq!(output.code, PROBLEMS_FOUND, "{}", output.stderr);
         assert!(
             output.stdout.ends_with(
-                "unresolved: 2\n  - kind: no_match\n    entry: lib/gone.ex:1\n    line: 5\n    reason: one\n  and 1 other problem\n"
+                "unresolved: 2\n  - kind: no_match\n    entry: lib/gone.ex:1\n    line: 5\n    reason: one\n  and 1 other problem\n\nhow to fix it:\n  excuse explain relocate no_match\n"
             ),
             "{}",
             output.stdout
@@ -2910,7 +3013,10 @@ mod relocate_command {
         assert_eq!(output.stdout, "");
         assert_eq!(
             output.stderr,
-            "error: cannot write the excuse file test-excuses.txt\n  caused by: permission denied\n"
+            format!(
+                "error: cannot write the excuse file test-excuses.txt\n  caused by: permission denied\n{}",
+                how_to_fix(&["excuse_file_unwritable"])
+            )
         );
     }
 
@@ -3275,7 +3381,11 @@ mod init_command {
             let output = excuse(&cwd, args);
             assert_eq!(output.code, CANNOT_RUN, "{args:?}");
             assert_eq!(output.stdout, "", "{args:?}");
-            assert_eq!(output.stderr, format!("error: {message}\n"), "{args:?}");
+            assert_eq!(
+                output.stderr,
+                format!("error: {message}\n{}", how_to_fix(&["invalid_arguments"])),
+                "{args:?}"
+            );
         }
         assert!(!exists(&tmp.path("proj/test-excuses.txt")));
     }
@@ -3346,7 +3456,11 @@ mod init_command {
         ] {
             let output = excuse(&cwd, args);
             assert_eq!(output.code, CANNOT_RUN, "{args:?}");
-            assert_eq!(output.stderr, format!("error: {message}\n"), "{args:?}");
+            assert_eq!(
+                output.stderr,
+                format!("error: {message}\n{}", how_to_fix(&["invalid_arguments"])),
+                "{args:?}"
+            );
         }
         assert!(!exists(&tmp.path("proj/test-excuses.txt")));
     }
@@ -3370,7 +3484,10 @@ mod init_command {
         assert_eq!(output.stdout, "");
         assert_eq!(
             output.stderr,
-            "error: excuse file ../excuses.txt already exists\n"
+            format!(
+                "error: excuse file ../excuses.txt already exists\n{}",
+                how_to_fix(&["excuse_file_exists"])
+            )
         );
 
         let mut json_args = args.to_vec();
@@ -3451,7 +3568,10 @@ mod init_command {
         assert_eq!(output.code, CANNOT_RUN);
         assert_eq!(
             output.stderr,
-            "error: coverage report ../cover/lcov.info not found\n"
+            format!(
+                "error: coverage report ../cover/lcov.info not found\n{}",
+                how_to_fix(&["report_not_found"])
+            )
         );
 
         let output = excuse(&cwd, &["add", "--force", "lib/a.ex:2-3", "a reason"]);
@@ -3960,8 +4080,9 @@ mod check_run_coverage {
         assert_eq!(
             output.stderr,
             format!(
-                "{}error: the coverage command failed with exit code 4\n",
-                start_line("true\nexit 4")
+                "{}error: the coverage command failed with exit code 4\n{}",
+                start_line("true\nexit 4"),
+                how_to_fix(&["coverage_command_failed"])
             )
         );
     }
@@ -3975,8 +4096,9 @@ mod check_run_coverage {
         assert_eq!(
             output.stderr,
             format!(
-                "{}error: the coverage command failed with exit code 3\n\n{TAIL}\n1 failure\n",
-                start_line("echo 1 failure; exit 3")
+                "{}error: the coverage command failed with exit code 3\n{}\n{TAIL}\n1 failure\n",
+                start_line("echo 1 failure; exit 3"),
+                how_to_fix(&["coverage_command_failed"])
             )
         );
     }
@@ -3989,8 +4111,9 @@ mod check_run_coverage {
         assert_eq!(
             output.stderr,
             format!(
-                "{}error: the coverage command failed with exit code 3\n",
-                start_line("exit 3")
+                "{}error: the coverage command failed with exit code 3\n{}",
+                start_line("exit 3"),
+                how_to_fix(&["coverage_command_failed"])
             )
         );
     }
@@ -4004,8 +4127,9 @@ mod check_run_coverage {
         assert_eq!(
             output.stderr,
             format!(
-                "{}error: the coverage command failed with exit code 1\n\n{TAIL}\n\u{2026} 10 earlier lines left out\n{}\n",
+                "{}error: the coverage command failed with exit code 1\n{}\n{TAIL}\n\u{2026} 10 earlier lines left out\n{}\n",
                 start_line("seq 1 30; exit 1"),
+                how_to_fix(&["coverage_command_failed"]),
                 kept.join("\n")
             )
         );
@@ -4044,8 +4168,9 @@ mod check_run_coverage {
         assert_eq!(
             output.stderr,
             format!(
-                "{}error: the coverage command failed with exit code 1\n\n{TAIL}\nno final newline\n",
-                start_line("printf 'no final newline'; exit 1")
+                "{}error: the coverage command failed with exit code 1\n{}\n{TAIL}\nno final newline\n",
+                start_line("printf 'no final newline'; exit 1"),
+                how_to_fix(&["coverage_command_failed"])
             )
         );
 
@@ -4067,7 +4192,10 @@ mod check_run_coverage {
         assert_eq!(output.stdout, "");
         assert_eq!(
             output.stderr,
-            "error: the excuse file does not configure a coverage command, add coverage_command to its frontmatter\n"
+            format!(
+                "error: the excuse file does not configure a coverage command, add coverage_command to its frontmatter\n{}",
+                how_to_fix(&["coverage_command_not_configured"])
+            )
         );
     }
 
@@ -4079,8 +4207,9 @@ mod check_run_coverage {
         assert_eq!(
             output.stderr,
             format!(
-                "{}error: the coverage command did not write the coverage report ../cover/lcov.info\n",
-                start_line("true")
+                "{}error: the coverage command did not write the coverage report ../cover/lcov.info\n{}",
+                start_line("true"),
+                how_to_fix(&["coverage_report_not_updated"])
             )
         );
 
@@ -4109,8 +4238,9 @@ mod check_run_coverage {
         assert_eq!(
             output.stderr,
             format!(
-                "{}error: the coverage command did not write the coverage report cover/lcov.info\n\n{TAIL}\ncoverage written to other/lcov.info\n",
-                start_line("echo coverage written to other/lcov.info")
+                "{}error: the coverage command did not write the coverage report cover/lcov.info\n{}\n{TAIL}\ncoverage written to other/lcov.info\n",
+                start_line("echo coverage written to other/lcov.info"),
+                how_to_fix(&["coverage_report_not_updated"])
             )
         );
     }
@@ -4339,7 +4469,7 @@ mod hook_receive {
         let output = setup.run(&EVENT, r#"{"prompt":"go on"}"#);
         assert_system_message(
             &output,
-            "excuse: invalid input from Claude Code\n  caused by: no session_id string",
+            "excuse: invalid input from Claude Code\n  caused by: no session_id string\n\nhow to fix it:\n  excuse explain hook_input_invalid",
         );
     }
 
@@ -4349,7 +4479,9 @@ mod hook_receive {
         let expected = serde_json::from_str::<Value>("").expect_err("empty input");
         assert_system_message(
             &setup.run(&EVENT, ""),
-            &format!("excuse: invalid input from Claude Code\n  caused by: not JSON: {expected}"),
+            &format!(
+                "excuse: invalid input from Claude Code\n  caused by: not JSON: {expected}\n\nhow to fix it:\n  excuse explain hook_input_invalid"
+            ),
         );
     }
 
@@ -4359,7 +4491,7 @@ mod hook_receive {
         let output = setup.run_reading(&EVENT, &mut FailingReader);
         assert_system_message(
             &output,
-            "excuse: invalid input from Claude Code\n  caused by: cannot read the input: the pipe broke",
+            "excuse: invalid input from Claude Code\n  caused by: cannot read the input: the pipe broke\n\nhow to fix it:\n  excuse explain hook_input_invalid",
         );
     }
 
@@ -4373,7 +4505,7 @@ mod hook_receive {
         assert_system_message(
             &output,
             &format!(
-                "excuse: cannot use the state of the hook at ../temp/excuse-{}\n  caused by: can be written by other users",
+                "excuse: cannot use the state of the hook at ../temp/excuse-{}\n  caused by: can be written by other users\n\nhow to fix it:\n  excuse explain hook_state_unusable",
                 setup.uid
             ),
         );
@@ -4388,7 +4520,7 @@ mod hook_receive {
         let output = setup.run(&args, "{}");
         assert_system_message(
             &output,
-            "excuse: invalid input from Claude Code\n  caused by: no session_id string",
+            "excuse: invalid input from Claude Code\n  caused by: no session_id string\n\nhow to fix it:\n  excuse explain hook_input_invalid",
         );
     }
 
@@ -4609,7 +4741,7 @@ mod hook_check {
             json!({
                 "decision": "block",
                 "reason": format!(
-                    "{ERROR_INTRO}\nYou were sent back 1 of 20 times, at most 19 more times.\n\nerror: the coverage command failed with exit code 3\n\nEnd of the output of the coverage command:\nboom"
+                    "{ERROR_INTRO}\nYou were sent back 1 of 20 times, at most 19 more times.\n\nerror: the coverage command failed with exit code 3\n\nhow to fix it:\n  excuse explain coverage_command_failed\n\nEnd of the output of the coverage command:\nboom"
                 ),
             })
         );
@@ -4637,13 +4769,13 @@ mod hook_check {
         let output = setup.run(&CLASSIC);
         assert_eq!(
             answer(&output),
-            json!({"systemMessage": "excuse: the coverage command failed with exit code 3"})
+            json!({"systemMessage": "excuse: the coverage command failed with exit code 3\n\nhow to fix it:\n  excuse explain coverage_command_failed"})
         );
         assert_eq!(output.stderr, "");
         assert_eq!(
             setup.next_turn_context(),
             format!(
-                "{ERROR_INTRO}\n\nerror: the coverage command failed with exit code 3\n\nEnd of the output of the coverage command:\nboom"
+                "{ERROR_INTRO}\n\nerror: the coverage command failed with exit code 3\n\nhow to fix it:\n  excuse explain coverage_command_failed\n\nEnd of the output of the coverage command:\nboom"
             )
         );
     }
@@ -4733,7 +4865,7 @@ mod hook_check {
         let setup = Setup::repo(&excuse_file(COVERAGE, ""));
         assert_eq!(
             answer(&setup.run_input(&CHECK, r#"{"session_id":"abc"}"#)),
-            json!({"systemMessage": "excuse: invalid input from Claude Code\n  caused by: no hook_event_name string"})
+            json!({"systemMessage": "excuse: invalid input from Claude Code\n  caused by: no hook_event_name string\n\nhow to fix it:\n  excuse explain hook_input_invalid"})
         );
     }
 
@@ -4852,7 +4984,7 @@ mod hook_check {
         let setup = Setup::repo(&excuse_file(COVERAGE, ""));
         assert_eq!(
             answer(&setup.run_input(&gate_args(), STOP_INPUT)),
-            json!({"systemMessage": "excuse: invalid input from Claude Code\n  caused by: no tool_name string"})
+            json!({"systemMessage": "excuse: invalid input from Claude Code\n  caused by: no tool_name string\n\nhow to fix it:\n  excuse explain hook_input_invalid"})
         );
     }
 
@@ -4866,7 +4998,7 @@ mod hook_check {
 
     const VERIFY: [&str; 3] = ["hook", "claude-code", "verify"];
     const VERIFY_INTRO: &str = "excuse hook claude-code check cannot work in this project, so the coverage of the code will not be checked. Fix it if it belongs to the current work, otherwise report it.";
-    const NO_COMMAND: &str = "the excuse file does not configure a coverage command, add coverage_command to its frontmatter";
+    const NO_COMMAND: &str = "the excuse file does not configure a coverage command, add coverage_command to its frontmatter\n\nhow to fix it:\n  excuse explain coverage_command_not_configured";
     const SESSION_START: &str = r#"{"session_id":"abc","hook_event_name":"SessionStart"}"#;
 
     fn without_command() -> String {
@@ -4914,7 +5046,7 @@ mod hook_check {
         let setup = Setup::repo(&excuse_file(COVERAGE, ""));
         assert_eq!(
             answer(&setup.run_input(&VERIFY, r#"{"session_id":"abc"}"#)),
-            json!({"systemMessage": "excuse: invalid input from Claude Code\n  caused by: no hook_event_name string"})
+            json!({"systemMessage": "excuse: invalid input from Claude Code\n  caused by: no hook_event_name string\n\nhow to fix it:\n  excuse explain hook_input_invalid"})
         );
     }
 
@@ -4978,5 +5110,258 @@ mod hook_check {
         let mut args = CHECK.to_vec();
         args.extend_from_slice(&["--exfile", "other-excuses.txt", "--format", "json"]);
         assert_no_answer(&setup.run(&args));
+    }
+}
+
+mod explain_command {
+    use super::*;
+    use crate::explain::{ExplainRequest, explain};
+    use crate::explain_text::render_explain;
+
+    fn core(request: ExplainRequest) -> crate::explain::ExplainResponse {
+        explain(&request).expect("the core explain")
+    }
+
+    #[test]
+    fn explains_an_error_in_text() {
+        let tmp = TestDir::new();
+        let output = excuse(
+            &tmp.dir("empty"),
+            &["explain", "coverage_command_not_configured"],
+        );
+        assert_eq!(output.code, OK, "{}", output.stderr);
+        assert_eq!(output.stderr, "");
+        assert_eq!(
+            output.stdout,
+            include_str!("../explain/coverage_command_not_configured.md")
+        );
+        assert_eq!(
+            output.stdout,
+            render_explain(&core(ExplainRequest::Name(
+                "coverage_command_not_configured".to_string()
+            )))
+        );
+    }
+
+    #[test]
+    fn explains_a_problem_in_text() {
+        let tmp = TestDir::new();
+        let output = excuse(&tmp.dir("empty"), &["explain", "check", "stale"]);
+        assert_eq!(output.code, OK, "{}", output.stderr);
+        assert_eq!(output.stderr, "");
+        assert_eq!(output.stdout, include_str!("../explain/check/stale.md"));
+    }
+
+    #[test]
+    fn lists_the_kinds_of_a_command() {
+        let tmp = TestDir::new();
+        let output = excuse(&tmp.dir("empty"), &["explain", "rm"]);
+        assert_eq!(output.code, OK, "{}", output.stderr);
+        assert_eq!(output.stdout, "rm not_found\nrm overlap\n");
+    }
+
+    #[test]
+    fn lists_everything() {
+        let tmp = TestDir::new();
+        let output = excuse(&tmp.dir("empty"), &["explain"]);
+        assert_eq!(output.code, OK, "{}", output.stderr);
+        assert_eq!(output.stderr, "");
+        assert_eq!(output.stdout, render_explain(&core(ExplainRequest::All)));
+        assert!(
+            output.stdout.starts_with("add_refused\n"),
+            "{}",
+            output.stdout
+        );
+        assert!(
+            output.stdout.ends_with("rehash past_end_of_file\n"),
+            "{}",
+            output.stdout
+        );
+    }
+
+    #[test]
+    fn json_output_of_each_shape() {
+        let tmp = TestDir::new();
+        let cwd = tmp.dir("empty");
+        for (args, request) in [
+            (&["explain"][..], ExplainRequest::All),
+            (
+                &["explain", "check"][..],
+                ExplainRequest::Name("check".to_string()),
+            ),
+            (
+                &["explain", "report_empty"][..],
+                ExplainRequest::Name("report_empty".to_string()),
+            ),
+            (
+                &["explain", "add", "blank"][..],
+                ExplainRequest::Problem {
+                    command: "add".to_string(),
+                    kind: "blank".to_string(),
+                },
+            ),
+        ] {
+            let mut json_args = args.to_vec();
+            json_args.extend_from_slice(&["--format", "json"]);
+            let output = excuse(&cwd, &json_args);
+            assert_eq!(output.code, OK, "{args:?}: {}", output.stderr);
+            assert_eq!(output.stderr, "", "{args:?}");
+            assert_eq!(
+                json_line(&output.stdout),
+                serde_json::to_value(core(request)).expect("encoding"),
+                "{args:?}"
+            );
+        }
+        let output = excuse(&cwd, &["--format=json", "explain", "report_empty"]);
+        assert_eq!(
+            json_line(&output.stdout),
+            json!({
+                "status": "ok",
+                "code": "report_empty",
+                "explanation": include_str!("../explain/report_empty.md").trim_end_matches('\n'),
+            })
+        );
+    }
+
+    #[test]
+    fn works_without_an_excuse_file() {
+        let tmp = TestDir::new();
+        let output = excuse(&tmp.dir("empty"), &["explain", "excuse_file_not_found"]);
+        assert_eq!(output.code, OK, "{}", output.stderr);
+        assert_eq!(output.stderr, "");
+    }
+
+    #[test]
+    fn works_with_a_broken_excuse_file() {
+        let tmp = TestDir::new();
+        tmp.file("proj/test-excuses.txt", "no frontmatter\nnot an entry\n");
+        let output = excuse(&tmp.path("proj"), &["explain", "excuse_file_invalid"]);
+        assert_eq!(output.code, OK, "{}", output.stderr);
+        assert_eq!(output.stderr, "");
+        assert_eq!(
+            output.stdout,
+            include_str!("../explain/excuse_file_invalid.md")
+        );
+    }
+
+    #[test]
+    fn the_exfile_option_is_ignored() {
+        let tmp = TestDir::new();
+        let cwd = tmp.dir("empty");
+        for args in [
+            &["explain", "-f", "nope.txt", "check", "stale"][..],
+            &["--exfile", "nope.txt", "explain", "check", "stale"][..],
+        ] {
+            let output = excuse(&cwd, args);
+            assert_eq!(output.code, OK, "{args:?}: {}", output.stderr);
+            assert_eq!(output.stdout, include_str!("../explain/check/stale.md"));
+        }
+    }
+
+    #[test]
+    fn warnings_of_a_frontmatter_are_not_printed() {
+        let tmp = TestDir::new();
+        tmp.file(
+            "proj/test-excuses.txt",
+            "+++\nversion = 1\ncolour = true\n+++\n",
+        );
+        let output = excuse(&tmp.path("proj"), &["explain", "check", "stale"]);
+        assert_eq!(output.code, OK, "{}", output.stderr);
+        assert_eq!(output.stderr, "");
+    }
+
+    #[test]
+    fn unknown_name_in_text() {
+        let tmp = TestDir::new();
+        let output = excuse(&tmp.dir("empty"), &["explain", "nope"]);
+        assert_eq!(output.code, CANNOT_RUN);
+        assert_eq!(output.stdout, "");
+        assert_eq!(
+            output.stderr,
+            format!(
+                "error: unknown error code or command `nope`, run `excuse explain` for the list\n{}",
+                how_to_fix(&["invalid_arguments"])
+            )
+        );
+    }
+
+    #[test]
+    fn unknown_problem_in_json() {
+        let tmp = TestDir::new();
+        let output = excuse(
+            &tmp.dir("empty"),
+            &["explain", "check", "nope", "--format", "json"],
+        );
+        assert_eq!(output.code, CANNOT_RUN);
+        assert_eq!(output.stdout, "");
+        assert_eq!(
+            json_line(&output.stderr),
+            json!({"error": {
+                "code": "invalid_arguments",
+                "message": "unknown problem `check nope`, run `excuse explain` for the list",
+                "details": {},
+            }})
+        );
+    }
+
+    #[test]
+    fn more_than_two_arguments_is_an_argument_error() {
+        let tmp = TestDir::new();
+        let output = excuse(&tmp.dir("empty"), &["explain", "check", "stale", "more"]);
+        assert_eq!(output.code, CANNOT_RUN);
+        assert_eq!(output.stdout, "");
+        assert!(!output.stderr.is_empty());
+        assert!(
+            !output.stderr.contains("excuse explain invalid_arguments"),
+            "{}",
+            output.stderr
+        );
+        assert!(
+            serde_json::from_str::<Value>(&output.stderr).is_err(),
+            "expected text, got {}",
+            output.stderr
+        );
+
+        let output = excuse(
+            &tmp.dir("empty"),
+            &["explain", "check", "stale", "more", "--format", "json"],
+        );
+        assert_eq!(output.code, CANNOT_RUN);
+        let value = json_line(&output.stderr);
+        assert_eq!(value["error"]["code"], "invalid_arguments");
+        assert_eq!(value["error"]["details"], json!({}));
+    }
+
+    #[test]
+    fn options_of_other_commands_are_argument_errors() {
+        let tmp = TestDir::new();
+        for args in [
+            &["explain", "--all"][..],
+            &["explain", "--run-coverage"][..],
+            &["explain", "check", "--force"][..],
+        ] {
+            let output = excuse(&tmp.dir("empty"), args);
+            assert_eq!(output.code, CANNOT_RUN, "{args:?}");
+            assert_eq!(output.stdout, "", "{args:?}");
+        }
+    }
+
+    #[test]
+    fn help_of_explain() {
+        for args in [
+            &["explain", "--help"][..],
+            &["help", "explain"][..],
+            &["explain", "-h"][..],
+        ] {
+            let tmp = TestDir::new();
+            let output = excuse(&tmp.dir("empty"), args);
+            assert_eq!(output.code, OK, "args {args:?}");
+            assert_eq!(output.stderr, "", "args {args:?}");
+            let help = output.stdout;
+            assert!(help.contains("Usage:"), "{help}");
+            assert!(help.contains("excuse explain"), "{help}");
+            assert!(help.contains("[NAME]"), "{help}");
+            assert!(help.contains("[KIND]"), "{help}");
+        }
     }
 }

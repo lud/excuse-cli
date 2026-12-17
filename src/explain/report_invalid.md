@@ -1,0 +1,1 @@
+The coverage report cannot be parsed in the format the frontmatter gives: it is broken, truncated, or in another format. The error gives the line of the report where parsing failed. Check that `format` matches the report, and generate the report again rather than fixing it by hand.

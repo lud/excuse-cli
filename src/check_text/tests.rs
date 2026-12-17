@@ -66,10 +66,42 @@ fn lists(response: &CheckResponse) -> String {
         "status: problems_found\n"
     };
     let prefix = format!("{status}{HEADER}");
-    match text.strip_prefix(&prefix) {
+    let rest = match text.strip_prefix(&prefix) {
         Some(rest) => rest.to_string(),
         None => panic!("unexpected start of the text:\n{text}"),
+    };
+    if response.status == Status::Ok {
+        rest
+    } else {
+        without_pointers(&rest)
     }
+}
+
+// The text without its pointers to `excuse explain`, whose form is checked here and whose
+// content is checked in the `pointers` module.
+fn without_pointers(text: &str) -> String {
+    let (before, after) = text
+        .rsplit_once("\nhow to fix ")
+        .unwrap_or_else(|| panic!("no pointer to excuse explain: {text:?}"));
+    let before = before
+        .strip_suffix('\n')
+        .unwrap_or_else(|| panic!("no blank line before the pointers: {text:?}"));
+    let (heading, mut rest) = after
+        .split_once(":\n")
+        .unwrap_or_else(|| panic!("no heading: {text:?}"));
+    let mut commands = 0;
+    while let Some(line_rest) = rest.strip_prefix("  excuse explain check ") {
+        let (_, next) = line_rest
+            .split_once('\n')
+            .unwrap_or_else(|| panic!("no newline after a pointer: {text:?}"));
+        rest = next;
+        commands += 1;
+    }
+    assert!(commands > 0, "no command after the heading: {text:?}");
+    assert_eq!(rest, "", "text after the pointers: {text:?}");
+    let expected = if commands == 1 { "it" } else { "them" };
+    assert_eq!(heading, expected, "{text:?}");
+    format!("{before}\n")
 }
 
 mod header {
@@ -511,5 +543,158 @@ mod limits {
         let text = limited(5, 3, 0, 200_000);
         assert_eq!(text.matches("- kind: uncovered").count(), 3);
         assert!(text.ends_with("  and 199997 other problems\n"), "{text}");
+    }
+}
+
+mod pointers {
+    use super::*;
+
+    fn overlap(line: u32) -> EntryProblemReport {
+        EntryProblemReport::Overlap {
+            entry: entry(line, "lib/a.ex:1-3", "a reason"),
+            other: OtherEntry {
+                line: line + 1,
+                range: "lib/a.ex:3".to_string(),
+            },
+        }
+    }
+
+    fn nothing_to_excuse(line: u32) -> CoverageProblemReport {
+        NothingToExcuse {
+            entry: entry(line, "lib/b.ex:1", "a reason"),
+        }
+    }
+
+    #[test]
+    fn no_pointer_without_problems() {
+        let text = render_check(&response(vec![], vec![]));
+        assert!(!text.contains("how to fix"), "{text}");
+        assert!(!text.contains("excuse explain"), "{text}");
+    }
+
+    #[test]
+    fn a_single_kind() {
+        assert_eq!(
+            render_check(&response(vec![], vec![uncovered("lib/a.ex:2-3")])),
+            format!(
+                "status: problems_found\n\
+                 {HEADER}\
+                 entry_problems: 0\n\
+                 coverage_problems: 1\n\
+                 \x20 - kind: uncovered\n\
+                 \x20   range: lib/a.ex:2-3\n\
+                 \n\
+                 how to fix it:\n\
+                 \x20 excuse explain check uncovered\n"
+            )
+        );
+    }
+
+    #[test]
+    fn each_kind_once_entry_problems_first_in_the_order_of_their_first_problem() {
+        let text = render_check(&response(
+            vec![
+                overlap(7),
+                stale(9, "lib/a.ex:10"),
+                overlap(11),
+                EntryProblemReport::MissingFile {
+                    entry: entry(13, "lib/gone.ex:1", "a reason"),
+                },
+            ],
+            vec![
+                nothing_to_excuse(3),
+                uncovered("lib/c.ex:1"),
+                nothing_to_excuse(4),
+                ExcusedCovered {
+                    entry: entry(5, "lib/d.ex:1-2", "a reason"),
+                    covered: vec![1],
+                },
+            ],
+        ));
+        assert!(
+            text.ends_with(
+                "\n\
+                 how to fix them:\n\
+                 \x20 excuse explain check overlap\n\
+                 \x20 excuse explain check stale\n\
+                 \x20 excuse explain check missing_file\n\
+                 \x20 excuse explain check nothing_to_excuse\n\
+                 \x20 excuse explain check uncovered\n\
+                 \x20 excuse explain check excused_covered\n"
+            ),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn kinds_cut_by_the_limits_are_pointed_to() {
+        let mut response = response(
+            vec![stale(6, "lib/a.ex:1"), overlap(7)],
+            vec![uncovered("lib/a.ex:9"), nothing_to_excuse(8)],
+        );
+        response.max_entry_problems_shown = 1;
+        response.max_coverage_problems_shown = 1;
+        let text = render_check(&response);
+        assert!(text.contains("  and 1 other problem\n"), "{text}");
+        assert!(
+            text.ends_with(
+                "\n\
+                 how to fix them:\n\
+                 \x20 excuse explain check stale\n\
+                 \x20 excuse explain check overlap\n\
+                 \x20 excuse explain check uncovered\n\
+                 \x20 excuse explain check nothing_to_excuse\n"
+            ),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn limits_of_zero() {
+        let mut response = response(vec![overlap(7)], vec![uncovered("lib/a.ex:9")]);
+        response.max_entry_problems_shown = 0;
+        response.max_coverage_problems_shown = 0;
+        assert_eq!(
+            render_check(&response),
+            format!(
+                "status: problems_found\n\
+                 {HEADER}\
+                 entry_problems: 1\n\
+                 coverage_problems: 1\n\
+                 \n\
+                 how to fix them:\n\
+                 \x20 excuse explain check overlap\n\
+                 \x20 excuse explain check uncovered\n"
+            )
+        );
+    }
+
+    #[test]
+    fn every_kind_of_entry_problem() {
+        let text = render_check(&response(
+            vec![
+                EntryProblemReport::OutsideRoot {
+                    entry: entry(6, "../other/a.ex:1", "a reason"),
+                },
+                EntryProblemReport::NotAFile {
+                    entry: entry(7, "lib:1", "a reason"),
+                },
+                EntryProblemReport::PastEndOfFile {
+                    entry: entry(8, "lib/a.ex:30-50", "a reason"),
+                    file_lines: 40,
+                },
+            ],
+            vec![],
+        ));
+        assert!(
+            text.ends_with(
+                "\n\
+                 how to fix them:\n\
+                 \x20 excuse explain check outside_root\n\
+                 \x20 excuse explain check not_a_file\n\
+                 \x20 excuse explain check past_end_of_file\n"
+            ),
+            "{text}"
+        );
     }
 }

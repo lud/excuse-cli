@@ -1,0 +1,1 @@
+The `test-excuses.txt` found while looking up from the current directory is not a regular file: a directory, a symlink to a directory, or a broken symlink. The search stops there rather than picking a file further up. Replace it with the excuse file, or remove it, or name the excuse file to use with `--exfile`.
