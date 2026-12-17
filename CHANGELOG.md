@@ -2,6 +2,16 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.4.0] - 2026-12-17
+
+### 🚀 Features
+
+- *(explain)* Add the explain command
+
+### 📚 Documentation
+
+- *(skills)* Reworded skills description
+
 ## [0.3.1] - 2026-12-17
 
 ### 🚀 Features
