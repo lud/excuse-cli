@@ -3,7 +3,11 @@
   "directory": "context/pm",
   "types": {
     "feature": {
-      "tag": "feat"
+      "tag": "feat",
+      "doneStatuses": [
+        "done",
+        "rejected"
+      ]
     },
     "spec": {
       "tag": "spec"
