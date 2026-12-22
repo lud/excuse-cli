@@ -15,7 +15,7 @@ All notable changes to this project will be documented in this file.\n
 # `message` is the annotated tag message, which git-cliff reads on its own, so
 # release notes live in the tag and survive a full regeneration. For the release
 # being cut the tag does not exist yet, so pass the same text with
-# `--with-tag-message`. Tags created by `just release` default to a "new version
+# `--with-tag-message`. Tags created by `release-this` default to a "new version
 # X.Y.Z" annotation, which is filtered out rather than rendered as a note.
 
 body = """
@@ -92,6 +92,7 @@ commit_parsers = [
   { message = "^test", group = "<!-- 6 -->🧪 Testing" },
   { message = "^\\(.*\\)$", skip = true },
   { message = "^chore\\(release\\): prepare for", skip = true },
+  { message = "^chore\\(release\\): new version", skip = true },
   { message = "^chore\\(deps.*\\)", skip = true },
   { message = "^chore\\(pr\\)", skip = true },
   { message = "^chore\\(pm\\)", skip = true },
