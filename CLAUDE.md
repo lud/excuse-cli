@@ -33,9 +33,10 @@ decide on its own is reported, never guessed.
 - **CLI**: built with Clap. Turns arguments into the core's input, calls the core, and renders
   the response as JSON (`--format json`) or as text formatted in the command's module.
 - Vocabulary: a **range** is `path:start-end` (`path:12` is `path:12-12`); an **entry** is a
-  line of the excuse file; **problems** are things the user must fix in their code, coverage or
-  entries, returned in the response (`PROBLEMS_FOUND`), split into coverage problems and entry
-  problems; **errors** mean the tool cannot work and interrupt the command (`CANNOT_RUN`).
+  range, a hash and a reason in the excuse file; **problems** are things the user must fix in
+  their code, coverage or entries, returned in the response (`PROBLEMS_FOUND`), split into
+  coverage problems and entry problems; **errors** mean the tool cannot work and interrupt the
+  command (`CANNOT_RUN`).
 - Exit codes are named constants (`OK`, `PROBLEMS_FOUND`, `CANNOT_RUN`); never use bare
   numbers. Responses carry `OK` or `PROBLEMS_FOUND`; the CLI maps errors to `CANNOT_RUN`.
 - Errors: one serializable `thiserror` enum in the core, used directly by the CLI (no
@@ -76,4 +77,4 @@ Edge cases this domain is full of, to check for every relevant change:
 
 ## Commits
 
-Conventional commits: `type(scope): summary`, for example `feat(hasher): hash a range of lines`.
+Conventional commits: `type(scope): Summary`, for example `feat(hasher): Hash a range of lines`.

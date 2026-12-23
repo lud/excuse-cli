@@ -1,6 +1,6 @@
 use thiserror::Error;
 
-use crate::excuse_formatter::{format_path, needs_quotes};
+use crate::excuse_formatter::{format_path, format_range, needs_quotes};
 use crate::excuse_parser::{ParseError, parse_raw_range};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -70,19 +70,16 @@ impl Entry {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Line {
-    Blank,
-    Comment(String),
-    Entry(Entry),
-}
-
 #[derive(Error, Debug)]
 pub enum EntryError {
     #[error("invalid range: {0}")]
     InvalidRange(ParseError),
     #[error("path must be quoted: {0:?}")]
     PathNeedsQuotes(String),
+    #[error("missing path")]
+    MissingPath,
+    #[error("missing range")]
+    MissingRange,
     #[error("missing hash")]
     MissingHash,
     #[error("invalid hash: {0:?}")]
@@ -92,28 +89,85 @@ pub enum EntryError {
 }
 
 const HASH_LEN: usize = 12;
+const LINES_WIDTH: usize = ":1234-1234".len();
 
-pub(crate) fn parse_line(line: &str) -> Result<Line, EntryError> {
+pub(crate) enum Line<'a> {
+    Blank,
+    Comment(&'a str),
+    // The colon of an entry whose path is above, with what follows it.
+    Lines(&'a str),
+    Path { path: &'a str, after: AfterPath<'a> },
+}
+
+pub(crate) enum AfterPath<'a> {
+    Nothing,
+    Lines(&'a str),
+    Other,
+}
+
+pub(crate) fn split_line(line: &str) -> Line<'_> {
     let line = trim_separators(line);
 
     if line.is_empty() {
-        return Ok(Line::Blank);
+        return Line::Blank;
     }
-
     if line.starts_with('#') {
-        return Ok(Line::Comment(line.to_string()));
+        return Line::Comment(line);
+    }
+    if let Some(after_colon) = line.strip_prefix(':') {
+        return Line::Lines(after_colon);
     }
 
-    parse_entry(line).map(Line::Entry)
+    let (field, rest) = split_range_field(line);
+    let rest = trim_separators(rest);
+
+    // Lines separated from their path leave the whole field to the path, colons included.
+    if let Some(after_colon) = rest.strip_prefix(':') {
+        let after = AfterPath::Lines(after_colon);
+        return Line::Path { path: field, after };
+    }
+    if let Some(path) = path_before_colon(field) {
+        let after = AfterPath::Lines(&line[path.len() + 1..]);
+        return Line::Path { path, after };
+    }
+
+    let after = if rest.is_empty() {
+        AfterPath::Nothing
+    } else {
+        AfterPath::Other
+    };
+    Line::Path { path: field, after }
 }
 
-fn parse_entry(line: &str) -> Result<Entry, EntryError> {
-    let (raw_range, rest) = split_range_field(line);
-    let (path, start, end) = parse_raw_range(raw_range).map_err(EntryError::InvalidRange)?;
+// The path of a field also holding its colon, `path:lines`.
+fn path_before_colon(field: &str) -> Option<&str> {
+    match closing_quote_end(field) {
+        Some(end) if end == field.len() => None,
+        Some(end) if field[end..].starts_with(':') => Some(&field[..end]),
+        _ => field.rsplit_once(':').map(|(path, _)| path),
+    }
+}
 
-    if !raw_range.starts_with('"') && needs_quotes(&path) {
+pub(crate) fn check_path(raw_path: &str) -> Result<(), EntryError> {
+    let (path, _, _) =
+        parse_raw_range(&format!("{raw_path}:1")).map_err(|_| malformed(raw_path))?;
+
+    if !raw_path.starts_with('"') && needs_quotes(&path) {
         return Err(EntryError::PathNeedsQuotes(path));
     }
+
+    Ok(())
+}
+
+// `raw_path` must have passed `check_path`.
+pub(crate) fn parse_entry(raw_path: &str, after_colon: &str) -> Result<Entry, EntryError> {
+    let (lines, rest) = split_field(after_colon);
+    let raw_range = format!("{raw_path}:{lines}");
+    // A second colon would move the end of the path.
+    if lines.contains(':') {
+        return Err(malformed(&raw_range));
+    }
+    let (path, start, end) = parse_raw_range(&raw_range).map_err(EntryError::InvalidRange)?;
 
     let rest = trim_separators(rest);
     if rest.is_empty() {
@@ -123,6 +177,10 @@ fn parse_entry(line: &str) -> Result<Entry, EntryError> {
     let (hash, reason) = split_field(rest);
 
     Entry::new(&path, (start, end), hash, reason)
+}
+
+pub(crate) fn malformed(text: &str) -> EntryError {
+    EntryError::InvalidRange(ParseError::Malformed(text.to_string()))
 }
 
 fn is_separator(c: char) -> bool {
@@ -170,10 +228,11 @@ fn is_valid_hash(hash: &str) -> bool {
     hash.len() == HASH_LEN && hash.chars().all(|c| matches!(c, '0'..='9' | 'a'..='f'))
 }
 
+// An entry as written below its path.
 pub(crate) fn format_entry(entry: &Entry) -> String {
     format!(
-        "{} {} {}",
-        format_path(entry.path(), entry.range()),
+        "{:<LINES_WIDTH$} {} {}",
+        format!(":{}", format_range(entry.range())),
         entry.hash(),
         entry.reason()
     )

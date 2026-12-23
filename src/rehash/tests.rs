@@ -19,7 +19,7 @@ const OLDER: &str = "999999999999";
 // file, so its first body line is line 6. The report it configures does not
 // exist: `rehash` never reads it.
 const FRONTMATTER: &str =
-    "+++\nversion = 1\nformat = \"lcov\"\nreport = \"cover/lcov.info\"\n+++\n";
+    "+++\nversion = 2\nformat = \"lcov\"\nreport = \"cover/lcov.info\"\n+++\n";
 
 // `lib/a.ex` holds `a`, `b`, `a`: lines 1-2 hash to A_B, lines 1 and 3 to A.
 // `lib/b.ex` holds `a`.
@@ -191,7 +191,9 @@ mod by_range {
         );
         assert_eq!(
             excuses(&tmp),
-            format!("{FRONTMATTER}\nlib/a.ex:1-2 {A_B} Debug helper\nlib/b.ex:1 {OLD} other\n")
+            format!(
+                "{FRONTMATTER}\nlib/a.ex\n:1-2       {A_B} Debug helper\n\nlib/b.ex\n:1         {OLD} other\n"
+            )
         );
     }
 
@@ -210,7 +212,9 @@ mod by_range {
         );
         assert_eq!(
             excuses(&tmp),
-            format!("{FRONTMATTER}\nlib/a.ex:1-2 {A_B} first\nlib/b.ex:1 {A} second\n")
+            format!(
+                "{FRONTMATTER}\nlib/a.ex\n:1-2       {A_B} first\n\nlib/b.ex\n:1         {A} second\n"
+            )
         );
     }
 
@@ -227,7 +231,7 @@ mod by_range {
         );
         assert_eq!(
             excuses(&tmp),
-            format!("{FRONTMATTER}\nlib/a.ex:3 {A} r\nlib/b.ex:1 {A} r\n")
+            format!("{FRONTMATTER}\nlib/a.ex\n:3         {A} r\n\nlib/b.ex\n:1         {A} r\n")
         );
     }
 
@@ -241,7 +245,7 @@ mod by_range {
         );
         assert_eq!(
             excuses(&tmp),
-            format!("{FRONTMATTER}\n./lib/x/../a.ex:1-2 {A_B} r\n")
+            format!("{FRONTMATTER}\n./lib/x/../a.ex\n:1-2       {A_B} r\n")
         );
     }
 
@@ -316,7 +320,7 @@ mod by_range {
         assert_eq!(
             excuses(&tmp),
             format!(
-                "{FRONTMATTER}\n\"lib/a b:c.ex\":1 {A} colon\n\"lib/my file.ex\":1 {A} spaces\nlib/été.ex:1 {A} unicode\n"
+                "{FRONTMATTER}\n\"lib/a b:c.ex\"\n:1         {A} colon\n\n\"lib/my file.ex\"\n:1         {A} spaces\n\nlib/été.ex\n:1         {A} unicode\n"
             )
         );
     }
@@ -338,7 +342,7 @@ mod by_range {
         assert_eq!(
             excuses(&tmp),
             format!(
-                "{FRONTMATTER}\n./lib/a.ex:1 {A} second\nlib/a.ex:1 {A} first\nlib/b.ex:1 {OLD} not targeted\n"
+                "{FRONTMATTER}\n./lib/a.ex\n:1         {A} second\n\nlib/a.ex\n:1         {A} first\n\nlib/b.ex\n:1         {OLD} not targeted\n"
             )
         );
     }
@@ -375,7 +379,7 @@ mod by_range {
         assert_eq!(
             excuses(&tmp),
             format!(
-                "{FRONTMATTER}\nlib/a.ex:1 {A} inside\nlib/a.ex:1-2 {OLD} wide\nlib/a.ex:1-3 {OLD} wider\n"
+                "{FRONTMATTER}\nlib/a.ex\n:1         {A} inside\n:1-2       {OLD} wide\n:1-3       {OLD} wider\n"
             )
         );
     }
@@ -415,7 +419,7 @@ mod by_range {
         );
         assert_eq!(
             fs::read_to_string(tmp.path("proj/config/custom.txt")).expect("reading"),
-            format!("{FRONTMATTER}\n./lib/a.ex:1-2 {A_B} custom\n")
+            format!("{FRONTMATTER}\n./lib/a.ex\n:1-2       {A_B} custom\n")
         );
         assert_eq!(
             excuses(&tmp),
@@ -525,7 +529,7 @@ mod coverage {
         tmp.file("proj/lib/a.ex", "a\n");
         tmp.file(
             "proj/test-excuses.txt",
-            format!("+++\nversion = 1\n+++\nlib/a.ex:1 {OLD} r\n"),
+            format!("+++\nversion = 2\n+++\nlib/a.ex:1 {OLD} r\n"),
         );
         let response = run(&all(&tmp.path("proj")));
         assert_eq!(
@@ -534,16 +538,16 @@ mod coverage {
         );
         assert_eq!(
             fs::read_to_string(tmp.path("proj/test-excuses.txt")).expect("reading"),
-            format!("+++\nversion = 1\n+++\n\nlib/a.ex:1 {A} r\n")
+            format!("+++\nversion = 2\n+++\n\nlib/a.ex\n:1         {A} r\n")
         );
     }
 
     #[test]
     fn the_report_is_never_read() {
         for frontmatter in [
-            "+++\nversion = 1\nformat = \"lcov\"\nreport = \"cover/missing.info\"\n+++\n",
-            "+++\nversion = 1\nformat = \"lcov\"\n+++\n",
-            "+++\nversion = 1\nformat = \"lcov\"\nreport = \"cover/lcov.info\"\n+++\n",
+            "+++\nversion = 2\nformat = \"lcov\"\nreport = \"cover/missing.info\"\n+++\n",
+            "+++\nversion = 2\nformat = \"lcov\"\n+++\n",
+            "+++\nversion = 2\nformat = \"lcov\"\nreport = \"cover/lcov.info\"\n+++\n",
         ] {
             let tmp = TestDir::new();
             tmp.file("proj/lib/a.ex", "a\n");
@@ -570,7 +574,7 @@ mod writing {
         assert_eq!(
             excuses(&tmp),
             format!(
-                "{FRONTMATTER}\nlib/a.ex:1-2 {A_B} a\nlib/b.ex:1 {A} b\nlib/z.ex:1 {OLDER} z\n"
+                "{FRONTMATTER}\nlib/a.ex\n:1-2       {A_B} a\n\nlib/b.ex\n:1         {A} b\n\nlib/z.ex\n:1         {OLDER} z\n"
             )
         );
     }
@@ -588,7 +592,7 @@ mod writing {
         assert_eq!(
             excuses(&tmp),
             format!(
-                "{FRONTMATTER}\n# about a\n#   indented note\nlib/a.ex:1-2 {A_B} a\n\n# about z\nlib/z.ex:1 {OLDER} z\n\n# trailing\n"
+                "{FRONTMATTER}\nlib/a.ex\n# about a\n#   indented note\n:1-2       {A_B} a\n\nlib/z.ex\n# about z\n:1         {OLDER} z\n\n# trailing\n"
             )
         );
     }
@@ -600,14 +604,14 @@ mod writing {
         tmp.file(
             "proj/test-excuses.txt",
             format!(
-                "\u{FEFF}+++\r\n# the configuration\r\nversion = 1   # format\r\nunknown = \"kept\"\r\n+++\r\nlib/a.ex:1 {OLD} r\r\n"
+                "\u{FEFF}+++\r\n# the configuration\r\nversion = 2   # format\r\nunknown = \"kept\"\r\n+++\r\nlib/a.ex:1 {OLD} r\r\n"
             ),
         );
         run(&all(&tmp.path("proj")));
         assert_eq!(
             fs::read_to_string(tmp.path("proj/test-excuses.txt")).expect("reading"),
             format!(
-                "+++\n# the configuration\nversion = 1   # format\nunknown = \"kept\"\n+++\n\nlib/a.ex:1 {A} r\n"
+                "+++\n# the configuration\nversion = 2   # format\nunknown = \"kept\"\n+++\n\nlib/a.ex\n:1         {A} r\n"
             )
         );
     }
@@ -647,8 +651,55 @@ mod writing {
         assert_eq!(response.unchanged, vec![unchanged(6, "lib/b.ex:1")]);
         assert_eq!(
             excuses(&tmp),
-            format!("{FRONTMATTER}\nlib/a.ex:1-2 {A_B} stale\nlib/b.ex:1 {A} up to date\n")
+            format!(
+                "{FRONTMATTER}\nlib/a.ex\n:1-2       {A_B} stale\n\nlib/b.ex\n:1         {A} up to date\n"
+            )
         );
+    }
+}
+
+mod grouped_entries {
+    use super::*;
+
+    #[test]
+    fn entries_sharing_a_path() {
+        let tmp = project(&format!(
+            "\nlib/a.ex\n# why\n:1         {A} sound\n:1-2       {OLD} stale\n"
+        ));
+        let response = run(&options(&tmp.path("proj"), &["lib/a.ex:1-2"]));
+        assert_eq!(response.rehashed.len(), 1);
+        assert_eq!(response.rehashed[0].entry.line, 10);
+        assert_eq!(
+            excuses(&tmp),
+            format!(
+                "{FRONTMATTER}\nlib/a.ex\n# why\n:1         {A} sound\n:1-2       {A_B} stale\n"
+            )
+        );
+    }
+
+    #[test]
+    fn version_1_file_becomes_version_2() {
+        let tmp = project("");
+        let version_1 = FRONTMATTER.replace("version = 2", "version = 1");
+        tmp.file(
+            "proj/test-excuses.txt",
+            format!("{version_1}lib/a.ex:1-2 {OLD} a\nlib/b.ex:1 {A} b\n"),
+        );
+        run(&all(&tmp.path("proj")));
+        assert_eq!(
+            excuses(&tmp),
+            format!("{FRONTMATTER}\nlib/a.ex\n:1-2       {A_B} a\n\nlib/b.ex\n:1         {A} b\n")
+        );
+    }
+
+    #[test]
+    fn version_1_file_is_left_untouched_when_no_hash_changes() {
+        let tmp = project("");
+        let version_1 = FRONTMATTER.replace("version = 2", "version = 1");
+        let text = format!("{version_1}lib/a.ex:1-2 {A_B} a\n");
+        tmp.file("proj/test-excuses.txt", &text);
+        run(&all(&tmp.path("proj")));
+        assert_eq!(excuses(&tmp), text);
     }
 }
 
@@ -677,7 +728,7 @@ mod every_entry {
         assert_eq!(
             excuses(&tmp),
             format!(
-                "{FRONTMATTER}\nlib/a.ex:1 {A} overlapping\nlib/a.ex:1-2 {A_B} a\nlib/a.ex:3 {A} three\nlib/b.ex:1 {A} b\n"
+                "{FRONTMATTER}\nlib/a.ex\n:1         {A} overlapping\n:1-2       {A_B} a\n:3         {A} three\n\nlib/b.ex\n:1         {A} b\n"
             )
         );
     }
@@ -750,7 +801,7 @@ mod one_file {
         assert_eq!(
             excuses(&tmp),
             format!(
-                "{FRONTMATTER}\n./lib/a.ex:1-2 {A_B} spelled differently\nlib/a.ex:1 {A} up to date\nlib/a.ex:3 {A} three\nlib/b.ex:1 {OLD} other file\n"
+                "{FRONTMATTER}\n./lib/a.ex\n:1-2       {A_B} spelled differently\n\nlib/a.ex\n:1         {A} up to date\n:3         {A} three\n\nlib/b.ex\n:1         {OLD} other file\n"
             )
         );
     }
@@ -767,7 +818,9 @@ mod one_file {
             );
             assert_eq!(
                 excuses(&tmp),
-                format!("{FRONTMATTER}\nlib/a.ex:1-2 {A_B} a\nlib/b.ex:1 {OLD} b\n"),
+                format!(
+                    "{FRONTMATTER}\nlib/a.ex\n:1-2       {A_B} a\n\nlib/b.ex\n:1         {OLD} b\n"
+                ),
                 "{path}"
             );
         }
@@ -1241,7 +1294,7 @@ mod warnings {
         tmp.file("proj/lib/a.ex", "a\n");
         tmp.file(
             "proj/test-excuses.txt",
-            format!("+++\nversion = 1\ncolour = true\nshape = 1\n+++\n{body}"),
+            format!("+++\nversion = 2\ncolour = true\nshape = 1\n+++\n{body}"),
         );
         tmp
     }

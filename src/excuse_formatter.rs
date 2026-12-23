@@ -2,16 +2,18 @@ static COLON: &'static str = ":";
 static DASH: &'static str = "-";
 
 pub(crate) fn format_path(path: &str, range: (u32, u32)) -> String {
-    let new_path = if needs_quotes(path) {
+    (quote_path(path) + &COLON) + &format_range(range)
+}
+
+pub(crate) fn quote_path(path: &str) -> String {
+    if needs_quotes(path) {
         escape_and_quote(path)
     } else {
         path.to_string()
-    };
-
-    (new_path + &COLON) + &format_range(range)
+    }
 }
 
-fn format_range((a, b): (u32, u32)) -> String {
+pub(crate) fn format_range((a, b): (u32, u32)) -> String {
     if a == b {
         a.to_string()
     } else {

@@ -64,7 +64,7 @@ fn response(excuse_file: &str, report: &str) -> InitResponse {
 }
 
 fn written(report: &str) -> String {
-    format!("+++\nversion = 1\nformat = \"lcov\"\nreport = \"{report}\"\n+++\n")
+    format!("+++\nversion = 2\nformat = \"lcov\"\nreport = \"{report}\"\n+++\n")
 }
 
 fn read_config(path: &str) -> Config {
@@ -77,7 +77,7 @@ fn read_config(path: &str) -> Config {
 
 fn lcov_config(report: &str) -> Config {
     Config {
-        version: 1,
+        version: 2,
         format: Some(CoverageFormat::Lcov),
         report: Some(report.to_string()),
         coverage_command: None,
@@ -120,7 +120,7 @@ mod writing {
         );
         assert_eq!(
             read(&tmp.path("proj/test-excuses.txt")),
-            "+++\nversion = 1\nformat = \"lcov\"\nreport = \"cover/lcov.info\"\n+++\n"
+            "+++\nversion = 2\nformat = \"lcov\"\nreport = \"cover/lcov.info\"\n+++\n"
         );
     }
 
@@ -138,7 +138,7 @@ mod writing {
         );
         assert_eq!(
             read(&tmp.path("proj/test-excuses.txt")),
-            "+++\nversion = 1\nformat = \"lcov\"\nreport = \"cover/lcov.info\"\n\
+            "+++\nversion = 2\nformat = \"lcov\"\nreport = \"cover/lcov.info\"\n\
              max_coverage_problems_shown = 100\nmax_entry_problems_shown = 5\n+++\n"
         );
     }
@@ -194,7 +194,7 @@ mod writing {
     #[test]
     fn excuse_files_of_the_parent_directories_are_ignored() {
         let tmp = TestDir::new();
-        tmp.file("proj/test-excuses.txt", "+++\nversion = 1\n+++\n");
+        tmp.file("proj/test-excuses.txt", "+++\nversion = 2\n+++\n");
         let cwd = tmp.dir("proj/app");
         assert_eq!(
             run(&lcov(&cwd, "cover/lcov.info")),
@@ -206,7 +206,7 @@ mod writing {
         );
         assert_eq!(
             read(&tmp.path("proj/test-excuses.txt")),
-            "+++\nversion = 1\n+++\n"
+            "+++\nversion = 2\n+++\n"
         );
     }
 
@@ -416,7 +416,7 @@ mod report_path {
         assert_eq!(run(&lcov(&cwd, report)).report, report);
         assert_eq!(
             read(&tmp.path("proj/test-excuses.txt")),
-            "+++\nversion = 1\nformat = \"lcov\"\nreport = \"a \\\"b\\\" \\\\c\"\n+++\n"
+            "+++\nversion = 2\nformat = \"lcov\"\nreport = \"a \\\"b\\\" \\\\c\"\n+++\n"
         );
         assert_eq!(
             read_config(&tmp.path("proj/test-excuses.txt")),
@@ -477,7 +477,7 @@ mod coverage_command {
         run(&with_command(&cwd, "mix coveralls.lcov"));
         assert_eq!(
             read(&tmp.path("proj/test-excuses.txt")),
-            "+++\nversion = 1\nformat = \"lcov\"\nreport = \"cover/lcov.info\"\n\
+            "+++\nversion = 2\nformat = \"lcov\"\nreport = \"cover/lcov.info\"\n\
              coverage_command = \"mix coveralls.lcov\"\n+++\n"
         );
     }
@@ -493,7 +493,7 @@ mod coverage_command {
         run(&options);
         assert_eq!(
             read(&tmp.path("proj/test-excuses.txt")),
-            "+++\nversion = 1\nformat = \"lcov\"\nreport = \"cover/lcov.info\"\n\
+            "+++\nversion = 2\nformat = \"lcov\"\nreport = \"cover/lcov.info\"\n\
              coverage_command = \"mix coveralls.lcov\"\n\
              max_coverage_problems_shown = 100\nmax_entry_problems_shown = 5\n+++\n"
         );
@@ -620,7 +620,7 @@ mod coverage_command {
         run(&with_command(&cwd, command));
         assert_eq!(
             read(&tmp.path("proj/test-excuses.txt")),
-            "+++\nversion = 1\nformat = \"lcov\"\nreport = \"cover/lcov.info\"\n\
+            "+++\nversion = 2\nformat = \"lcov\"\nreport = \"cover/lcov.info\"\n\
              coverage_command = \"sh -c \\\"echo 'a' \\\\\\\"b\\\\\\\"\\\" \\\\c\"\n+++\n"
         );
         assert_eq!(

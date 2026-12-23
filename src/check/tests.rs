@@ -15,7 +15,7 @@ const OTHER: &str = "0123456789ab"; // matches none of the blocks used here
 // The frontmatter of the test projects takes the first five lines of the excuse
 // file, so its first body line is line 6.
 const FRONTMATTER: &str =
-    "+++\nversion = 1\nformat = \"lcov\"\nreport = \"cover/lcov.info\"\n+++\n";
+    "+++\nversion = 2\nformat = \"lcov\"\nreport = \"cover/lcov.info\"\n+++\n";
 
 // `lib/a.ex`: line 1 covered, lines 2 and 3 (`a`, `b`) uncovered, line 4 covered.
 const SOURCE: &str = "x\na\nb\ny\n";
@@ -154,7 +154,7 @@ mod without_problems {
         tmp.file("proj/lcov.info", "SF:lib/a.ex\nDA:1,1\nend_of_record\n");
         tmp.file(
             "proj/test-excuses.txt",
-            "+++\nversion = 1\nformat = \"lcov\"\nreport = \"lcov.info\"\nmax_entry_problems_shown = 2\nmax_coverage_problems_shown = 0\n+++\n",
+            "+++\nversion = 2\nformat = \"lcov\"\nreport = \"lcov.info\"\nmax_entry_problems_shown = 2\nmax_coverage_problems_shown = 0\n+++\n",
         );
         let response = run(&tmp.path("proj"));
         assert_eq!(response.max_entry_problems_shown, 2);
@@ -172,6 +172,47 @@ mod without_problems {
         run(&tmp.path("proj"));
         let after = std::fs::read(&file).expect("reading the excuse file");
         assert_eq!(before, after);
+    }
+}
+
+mod grouped_entries {
+    use super::*;
+
+    #[test]
+    fn every_uncovered_line_is_excused() {
+        let a = hash_of(SOURCE, (2, 2));
+        let b = hash_of(SOURCE, (3, 3));
+        let tmp = project(&format!(
+            "\nlib/a.ex\n# why\n:2         {a} a reason\n:3         {b} another\n"
+        ));
+        assert_eq!(run(&tmp.path("proj")).status, Status::Ok);
+    }
+
+    #[test]
+    fn version_1_file_is_checked_and_left_untouched() {
+        let a_b = hash_of(SOURCE, (2, 3));
+        let tmp = project("");
+        let version_1 = FRONTMATTER.replace("version = 2", "version = 1");
+        let text = format!("{version_1}lib/a.ex:2-3 {a_b} a reason\n");
+        let path = tmp.file("proj/test-excuses.txt", &text);
+        assert_eq!(run(&tmp.path("proj")).status, Status::Ok);
+        assert_eq!(std::fs::read_to_string(path).expect("reading"), text);
+    }
+
+    #[test]
+    fn word_of_a_wrapped_reason_read_as_a_path_is_a_missing_file() {
+        let a = hash_of(SOURCE, (2, 2));
+        let b = hash_of(SOURCE, (3, 3));
+        let tmp = project(&format!(
+            "\nlib/a.ex\n:2         {a} Only fails without\nroot\n:3         {b} another\n"
+        ));
+        let response = run(&tmp.path("proj"));
+        assert_eq!(response.status, Status::ProblemsFound);
+        let json = serde_json::to_value(&response).expect("encoding");
+        assert_eq!(json["entry_problems"][0]["kind"], "missing_file");
+        assert_eq!(json["entry_problems"][0]["entry"]["range"], "root:3");
+        assert_eq!(json["entry_problems"][0]["entry"]["line"], 10);
+        assert_eq!(json["coverage_problems"][0]["range"], "lib/a.ex:3");
     }
 }
 
@@ -219,7 +260,7 @@ mod paths_in_the_response {
         let tmp = project("");
         tmp.file(
             "proj/lib/custom.txt",
-            "+++\nversion = 1\nformat = \"lcov\"\nreport = \"../cover/lib.info\"\n+++\n",
+            "+++\nversion = 2\nformat = \"lcov\"\nreport = \"../cover/lib.info\"\n+++\n",
         );
         tmp.file(
             "proj/cover/lib.info",
@@ -618,7 +659,7 @@ mod warnings {
     #[test]
     fn no_warning_for_known_keys() {
         let tmp = project_with_frontmatter(
-            "+++\nversion = 1\nformat = \"lcov\"\nreport = \"lcov.info\"\nmax_entry_problems_shown = 3\n+++\n",
+            "+++\nversion = 2\nformat = \"lcov\"\nreport = \"lcov.info\"\nmax_entry_problems_shown = 3\n+++\n",
         );
         let (result, warnings) = run_with(&options(&tmp.path("proj")));
         assert!(result.is_ok());
@@ -628,7 +669,7 @@ mod warnings {
     #[test]
     fn unknown_keys_are_warned_in_file_order() {
         let tmp = project_with_frontmatter(
-            "+++\nzeta = 1\nversion = 1\nformat = \"lcov\"\nalpha = \"x\"\nreport = \"lcov.info\"\n+++\n",
+            "+++\nzeta = 1\nversion = 2\nformat = \"lcov\"\nalpha = \"x\"\nreport = \"lcov.info\"\n+++\n",
         );
         let (result, warnings) = run_with(&options(&tmp.path("proj")));
         assert_eq!(result.expect("check").status, Status::Ok);
@@ -637,7 +678,7 @@ mod warnings {
 
     #[test]
     fn warnings_are_sent_before_a_report_error() {
-        let tmp = project_with_frontmatter("+++\nversion = 1\ncolour = true\n+++\n");
+        let tmp = project_with_frontmatter("+++\nversion = 2\ncolour = true\n+++\n");
         let (result, warnings) = run_with(&options(&tmp.path("proj")));
         assert!(matches!(
             result,
@@ -736,7 +777,7 @@ mod errors {
     #[test]
     fn excuse_file_that_is_not_utf8() {
         let tmp = project("");
-        tmp.file("proj/test-excuses.txt", b"+++\nversion = 1\n+++\n\xff\n");
+        tmp.file("proj/test-excuses.txt", b"+++\nversion = 2\n+++\n\xff\n");
         match error(&options(&tmp.path("proj"))) {
             Error::ExcuseFileInvalid {
                 source: DocumentError::NotUtf8,
@@ -751,7 +792,7 @@ mod errors {
         let tmp = TestDir::new();
         tmp.file(
             "proj/test-excuses.txt",
-            "+++\nversion = 1\n+++\nnot an entry\n",
+            "+++\nversion = 2\n+++\nnot an entry\n",
         );
         assert!(matches!(
             error(&options(&tmp.path("proj"))),
@@ -762,7 +803,7 @@ mod errors {
     #[test]
     fn report_not_configured() {
         let tmp = TestDir::new();
-        tmp.file("proj/test-excuses.txt", "+++\nversion = 1\n+++\n");
+        tmp.file("proj/test-excuses.txt", "+++\nversion = 2\n+++\n");
         match error(&options(&tmp.path("proj"))) {
             Error::Report(ReportError::NotConfigured {
                 missing_format,
@@ -1158,7 +1199,7 @@ mod run_coverage {
             .replace('"', "\\\"")
             .replace('\n', "\\n");
         format!(
-            "+++\nversion = 1\nformat = \"lcov\"\nreport = \"cover/lcov.info\"\ncoverage_command = \"{escaped}\"\n+++\n"
+            "+++\nversion = 2\nformat = \"lcov\"\nreport = \"cover/lcov.info\"\ncoverage_command = \"{escaped}\"\n+++\n"
         )
     }
 
@@ -1456,7 +1497,7 @@ mod run_coverage {
             let tmp = coverage_project("touch ran; exit 1");
             tmp.file(
                 "proj/test-excuses.txt",
-                "+++\nversion = 1\nformat = \"lcov\"\nreport = \"cover/lcov.info\"\n\
+                "+++\nversion = 2\nformat = \"lcov\"\nreport = \"cover/lcov.info\"\n\
                  coverage_command = \"touch ran; exit 1\"\nfoo = 1\n+++\n",
             );
             let marker = tmp.path("proj/ran");
@@ -1490,7 +1531,7 @@ mod run_coverage {
             let tmp = project("");
             tmp.file(
                 "proj/test-excuses.txt",
-                "+++\nversion = 1\nformat = \"lcov\"\nreport = \"cover/lcov.info\"\nfoo = 1\n+++\n",
+                "+++\nversion = 2\nformat = \"lcov\"\nreport = \"cover/lcov.info\"\nfoo = 1\n+++\n",
             );
             let run = run_coverage(&CheckOptions {
                 run_coverage: false,
@@ -1761,7 +1802,7 @@ mod run_coverage {
             let tmp = coverage_project("touch ran");
             tmp.file(
                 "proj/test-excuses.txt",
-                "+++\nversion = 1\nformat = \"lcov\"\ncoverage_command = \"touch ran\"\n+++\n",
+                "+++\nversion = 2\nformat = \"lcov\"\ncoverage_command = \"touch ran\"\n+++\n",
             );
             let run = run_coverage(&coverage_options(&tmp.path("proj")));
             assert_eq!(run.notices, vec![]);
@@ -1776,7 +1817,7 @@ mod run_coverage {
 
             tmp.file(
                 "proj/test-excuses.txt",
-                "+++\nversion = 1\nreport = \"cover/lcov.info\"\ncoverage_command = \"touch ran\"\n+++\n",
+                "+++\nversion = 2\nreport = \"cover/lcov.info\"\ncoverage_command = \"touch ran\"\n+++\n",
             );
             match error_of(run_coverage(&coverage_options(&tmp.path("proj")))) {
                 Error::Report(ReportError::NotConfigured {
@@ -1791,7 +1832,7 @@ mod run_coverage {
         #[test]
         fn report_not_configured_comes_before_the_coverage_command() {
             let tmp = TestDir::new();
-            tmp.file("proj/test-excuses.txt", "+++\nversion = 1\n+++\n");
+            tmp.file("proj/test-excuses.txt", "+++\nversion = 2\n+++\n");
             match error_of(run_coverage(&coverage_options(&tmp.path("proj")))) {
                 Error::Report(ReportError::NotConfigured { .. }) => {}
                 other => panic!("expected no report, got {other:?}"),

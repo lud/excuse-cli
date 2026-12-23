@@ -14,7 +14,7 @@ const A_B: &str = "c60f8ba575c1"; // the lines `a` and `b`
 // The frontmatter of the test projects takes the first five lines of the excuse
 // file, so its first body line is line 6.
 const FRONTMATTER: &str =
-    "+++\nversion = 1\nformat = \"lcov\"\nreport = \"cover/lcov.info\"\n+++\n";
+    "+++\nversion = 2\nformat = \"lcov\"\nreport = \"cover/lcov.info\"\n+++\n";
 
 // `lib/a.ex`, line by line:
 //   1 `x` covered, 2 `a` uncovered, 3 `b` uncovered, 4 `y` covered,
@@ -169,7 +169,7 @@ mod adding {
         );
         assert_eq!(
             excuses(&tmp),
-            format!("{FRONTMATTER}\nlib/a.ex:2 {A} Debug helper\n")
+            format!("{FRONTMATTER}\nlib/a.ex\n:2         {A} Debug helper\n")
         );
     }
 
@@ -193,7 +193,7 @@ mod adding {
         );
         assert_eq!(
             excuses(&tmp),
-            format!("{FRONTMATTER}\nlib/a.ex:2-3 {A_B} Unreachable\n")
+            format!("{FRONTMATTER}\nlib/a.ex\n:2-3       {A_B} Unreachable\n")
         );
     }
 
@@ -205,7 +205,10 @@ mod adding {
             response.added,
             vec![added("lib/a.ex:2", "lib/a.ex", (2, 2), A, "r")]
         );
-        assert_eq!(excuses(&tmp), format!("{FRONTMATTER}\nlib/a.ex:2 {A} r\n"));
+        assert_eq!(
+            excuses(&tmp),
+            format!("{FRONTMATTER}\nlib/a.ex\n:2         {A} r\n")
+        );
     }
 
     #[test]
@@ -214,7 +217,7 @@ mod adding {
         run(&options(&tmp.path("proj"), &["lib/a.ex:+002-03"], "r"));
         assert_eq!(
             excuses(&tmp),
-            format!("{FRONTMATTER}\nlib/a.ex:2-3 {A_B} r\n")
+            format!("{FRONTMATTER}\nlib/a.ex\n:2-3       {A_B} r\n")
         );
     }
 
@@ -229,7 +232,7 @@ mod adding {
         );
         assert_eq!(
             excuses(&tmp),
-            format!("{FRONTMATTER}\nlib/a.ex:5-9 {hash} r\n")
+            format!("{FRONTMATTER}\nlib/a.ex\n:5-9       {hash} r\n")
         );
     }
 
@@ -251,7 +254,7 @@ mod adding {
         );
         assert_eq!(
             excuses(&tmp),
-            format!("{FRONTMATTER}\nlib/a.ex:2 {A} Shared\nlib/a.ex:8 {hash_8} Shared\n")
+            format!("{FRONTMATTER}\nlib/a.ex\n:2         {A} Shared\n:8         {hash_8} Shared\n")
         );
     }
 
@@ -266,7 +269,7 @@ mod adding {
         ));
         assert_eq!(
             excuses(&tmp),
-            format!("{FRONTMATTER}\nlib/a.ex:2 {A} r\nlib/a.ex:3 {b} r\n")
+            format!("{FRONTMATTER}\nlib/a.ex\n:2         {A} r\n:3         {b} r\n")
         );
     }
 
@@ -277,7 +280,7 @@ mod adding {
         run(&options(&tmp.path("proj"), &["lib/a.ex:2"], "New"));
         assert_eq!(
             excuses(&tmp),
-            format!("{FRONTMATTER}\nlib/a.ex:2 {A} New\nlib/a.ex:6 {c} Old\n")
+            format!("{FRONTMATTER}\nlib/a.ex\n:2         {A} New\n:6         {c} Old\n")
         );
     }
 
@@ -296,7 +299,7 @@ mod adding {
         assert_eq!(
             excuses(&tmp),
             format!(
-                "{FRONTMATTER}\nlib/a.ex:2 {A} New\n\n# about c\nlib/a.ex:6 {c} Old\nlib/a.ex:8 {d} New\n\n# at the end\n"
+                "{FRONTMATTER}\nlib/a.ex\n:2         {A} New\n\n# about c\n:6         {c} Old\n:8         {d} New\n\n# at the end\n"
             )
         );
     }
@@ -313,16 +316,65 @@ mod adding {
         run(&options(&tmp.path("proj"), &["lib/a.ex:2"], "New"));
         assert_eq!(
             excuses(&tmp),
-            format!("{FRONTMATTER}\nlib/a.ex:2 {A} New\nlib/a.ex:6 {c} Old\n")
+            format!("{FRONTMATTER}\nlib/a.ex\n:2         {A} New\n:6         {c} Old\n")
         );
     }
 
     #[test]
     fn frontmatter_is_kept_verbatim() {
-        let frontmatter = "+++\n# configured by hand\nversion = 1\nformat   = \"lcov\"\nreport = \"cover/lcov.info\"\n+++\n";
+        let frontmatter = "+++\n# configured by hand\nversion = 2\nformat   = \"lcov\"\nreport = \"cover/lcov.info\"\n+++\n";
         let tmp = project_with(frontmatter, "", REPORT);
         run(&options(&tmp.path("proj"), &["lib/a.ex:2"], "r"));
-        assert_eq!(excuses(&tmp), format!("{frontmatter}\nlib/a.ex:2 {A} r\n"));
+        assert_eq!(
+            excuses(&tmp),
+            format!("{frontmatter}\nlib/a.ex\n:2         {A} r\n")
+        );
+    }
+}
+
+mod grouped_entries {
+    use super::*;
+
+    #[test]
+    fn entry_joins_the_group_of_its_path() {
+        let c = hash_of(SOURCE.as_bytes(), (6, 6));
+        let tmp = project(&format!(
+            "\nlib/a.ex\n# about c\n:6         {c} Old\n\nlib/b.ex\n:1         0123456789ab b\n"
+        ));
+        run(&options(&tmp.path("proj"), &["lib/a.ex:2-3"], "New"));
+        assert_eq!(
+            excuses(&tmp),
+            format!(
+                "{FRONTMATTER}\nlib/a.ex\n:2-3       {A_B} New\n\n# about c\n:6         {c} Old\n\nlib/b.ex\n:1         0123456789ab b\n"
+            )
+        );
+    }
+
+    #[test]
+    fn version_1_file_becomes_version_2() {
+        let c = hash_of(SOURCE.as_bytes(), (6, 6));
+        let version_1 = FRONTMATTER.replace("version = 2", "version = 1");
+        let tmp = project_with(&version_1, &format!("lib/a.ex:6 {c} Old\n"), REPORT);
+        run(&options(&tmp.path("proj"), &["lib/a.ex:2"], "New"));
+        assert_eq!(
+            excuses(&tmp),
+            format!("{FRONTMATTER}\nlib/a.ex\n:2         {A} New\n:6         {c} Old\n")
+        );
+    }
+
+    #[test]
+    fn path_separated_from_its_lines_is_not_a_requested_range() {
+        let tmp = project("");
+        for range in ["lib/a.ex", ":2"] {
+            assert!(
+                matches!(
+                    run_with(&options(&tmp.path("proj"), &[range], "r")).0,
+                    Err(Error::InvalidArguments { .. })
+                ),
+                "range {range:?}"
+            );
+        }
+        assert_eq!(excuses(&tmp), FRONTMATTER);
     }
 }
 
@@ -335,7 +387,7 @@ mod reason {
         let written = response.added[0].reason.clone();
         assert_eq!(
             excuses(&tmp),
-            format!("{FRONTMATTER}\nlib/a.ex:2 {A} {written}\n")
+            format!("{FRONTMATTER}\nlib/a.ex\n:2         {A} {written}\n")
         );
         written
     }
@@ -513,7 +565,10 @@ mod paths {
                 added: vec![added("a.ex:2", "a.ex", (2, 2), A, "r")],
             }
         );
-        assert_eq!(excuses(&tmp), format!("{FRONTMATTER}\nlib/a.ex:2 {A} r\n"));
+        assert_eq!(
+            excuses(&tmp),
+            format!("{FRONTMATTER}\nlib/a.ex\n:2         {A} r\n")
+        );
     }
 
     #[test]
@@ -524,7 +579,10 @@ mod paths {
             response.added,
             vec![added("lib/a.ex:2", "lib/a.ex", (2, 2), A, "r")]
         );
-        assert_eq!(excuses(&tmp), format!("{FRONTMATTER}\nlib/a.ex:2 {A} r\n"));
+        assert_eq!(
+            excuses(&tmp),
+            format!("{FRONTMATTER}\nlib/a.ex\n:2         {A} r\n")
+        );
     }
 
     #[test]
@@ -536,7 +594,10 @@ mod paths {
             response.added,
             vec![added("lib/a.ex:2", "lib/a.ex", (2, 2), A, "r")]
         );
-        assert_eq!(excuses(&tmp), format!("{FRONTMATTER}\nlib/a.ex:2 {A} r\n"));
+        assert_eq!(
+            excuses(&tmp),
+            format!("{FRONTMATTER}\nlib/a.ex\n:2         {A} r\n")
+        );
     }
 
     #[test]
@@ -556,7 +617,7 @@ mod paths {
         );
         assert_eq!(
             excuses(&tmp),
-            format!("{FRONTMATTER}\n\"lib/my file.ex\":1 {A} r\n")
+            format!("{FRONTMATTER}\n\"lib/my file.ex\"\n:1         {A} r\n")
         );
     }
 
@@ -567,7 +628,7 @@ mod paths {
         run(&forced(&tmp.path("proj"), &["lib/a#b.ex:1"], "r"));
         assert_eq!(
             excuses(&tmp),
-            format!("{FRONTMATTER}\n\"lib/a#b.ex\":1 {A} r\n")
+            format!("{FRONTMATTER}\n\"lib/a#b.ex\"\n:1         {A} r\n")
         );
     }
 
@@ -582,7 +643,7 @@ mod paths {
         );
         assert_eq!(
             excuses(&tmp),
-            format!("{FRONTMATTER}\nlib/été.ex:1 {A} r\n")
+            format!("{FRONTMATTER}\nlib/été.ex\n:1         {A} r\n")
         );
     }
 
@@ -609,7 +670,10 @@ mod paths {
                 )],
             }
         );
-        assert_eq!(excuses(&tmp), format!("{FRONTMATTER}\nlib/a.ex:2 {A} r\n"));
+        assert_eq!(
+            excuses(&tmp),
+            format!("{FRONTMATTER}\nlib/a.ex\n:2         {A} r\n")
+        );
     }
 
     #[test]
@@ -623,7 +687,7 @@ mod paths {
         );
         assert_eq!(
             excuses(&tmp),
-            format!("{FRONTMATTER}\nlib/link.ex:2 {A} r\n")
+            format!("{FRONTMATTER}\nlib/link.ex\n:2         {A} r\n")
         );
     }
 }
@@ -913,7 +977,7 @@ mod problems {
         );
         assert_eq!(
             excuses(&tmp),
-            format!("{FRONTMATTER}\nlib/a.ex:1-4 {hash} r\n")
+            format!("{FRONTMATTER}\nlib/a.ex\n:1-4       {hash} r\n")
         );
     }
 
@@ -1033,7 +1097,7 @@ mod overlaps {
         run(&options(&tmp.path("proj"), &["lib/a.ex:3"], "New"));
         assert_eq!(
             excuses(&tmp),
-            format!("{FRONTMATTER}\nlib/a.ex:2 {A} Old\nlib/a.ex:3 {b} New\n")
+            format!("{FRONTMATTER}\nlib/a.ex\n:2         {A} Old\n:3         {b} New\n")
         );
     }
 
@@ -1077,7 +1141,7 @@ mod overlaps {
         assert_eq!(
             excuses(&tmp),
             format!(
-                "{FRONTMATTER}\nlib/a.ex:2 {A} New\nlib/b.ex:2 0123456789ab Past the end of its file\n"
+                "{FRONTMATTER}\nlib/a.ex\n:2         {A} New\n\nlib/b.ex\n:2         0123456789ab Past the end of its file\n"
             )
         );
     }
@@ -1178,7 +1242,7 @@ mod overlaps {
         ));
         assert_eq!(
             excuses(&tmp),
-            format!("{FRONTMATTER}\nlib/a.ex:2 {A} r\nlib/c.ex:2 {A} r\n")
+            format!("{FRONTMATTER}\nlib/a.ex\n:2         {A} r\n\nlib/c.ex\n:2         {A} r\n")
         );
     }
 
@@ -1241,12 +1305,12 @@ mod coverage_report {
 
     #[test]
     fn force_needs_no_report_configuration() {
-        let tmp = project_with("+++\nversion = 1\n+++\n", "", REPORT);
+        let tmp = project_with("+++\nversion = 2\n+++\n", "", REPORT);
         run(&forced(&tmp.path("proj"), &["lib/a.ex:1"], "r"));
         let x = hash_of(SOURCE.as_bytes(), (1, 1));
         assert_eq!(
             excuses(&tmp),
-            format!("+++\nversion = 1\n+++\n\nlib/a.ex:1 {x} r\n")
+            format!("+++\nversion = 2\n+++\n\nlib/a.ex\n:1         {x} r\n")
         );
     }
 
@@ -1255,17 +1319,20 @@ mod coverage_report {
         let tmp = project("");
         fs::remove_file(tmp.path("proj/cover/lcov.info")).expect("removing the report");
         run(&forced(&tmp.path("proj"), &["lib/a.ex:2"], "r"));
-        assert_eq!(excuses(&tmp), format!("{FRONTMATTER}\nlib/a.ex:2 {A} r\n"));
+        assert_eq!(
+            excuses(&tmp),
+            format!("{FRONTMATTER}\nlib/a.ex\n:2         {A} r\n")
+        );
     }
 
     #[test]
     fn report_not_configured() {
-        let tmp = project_with("+++\nversion = 1\n+++\n", "", REPORT);
+        let tmp = project_with("+++\nversion = 2\n+++\n", "", REPORT);
         assert!(matches!(
             error(&options(&tmp.path("proj"), &["lib/a.ex:2"], "r")),
             Error::Report(ReportError::NotConfigured { .. })
         ));
-        assert_eq!(excuses(&tmp), "+++\nversion = 1\n+++\n");
+        assert_eq!(excuses(&tmp), "+++\nversion = 2\n+++\n");
     }
 
     #[test]
@@ -1285,7 +1352,10 @@ mod coverage_report {
         let report = "SF:./lib/../lib/a.ex\nDA:2,0\nend_of_record\n";
         let tmp = project_with(FRONTMATTER, "", report);
         run(&options(&tmp.path("proj/lib"), &["a.ex:2"], "r"));
-        assert_eq!(excuses(&tmp), format!("{FRONTMATTER}\nlib/a.ex:2 {A} r\n"));
+        assert_eq!(
+            excuses(&tmp),
+            format!("{FRONTMATTER}\nlib/a.ex\n:2         {A} r\n")
+        );
     }
 }
 
@@ -1293,7 +1363,7 @@ mod warnings {
     use super::*;
 
     const UNKNOWN: &str =
-        "+++\nversion = 1\ncolour = true\nformat = \"lcov\"\nreport = \"cover/lcov.info\"\n+++\n";
+        "+++\nversion = 2\ncolour = true\nformat = \"lcov\"\nreport = \"cover/lcov.info\"\n+++\n";
 
     fn unknown(key: &str) -> Warning {
         Warning::UnknownFrontmatterKey {

@@ -447,7 +447,7 @@ mod config_values {
 
     #[test]
     fn default_constants() {
-        assert_eq!(SUPPORTED_VERSION, 1);
+        assert_eq!(SUPPORTED_VERSION, 2);
         assert_eq!(DEFAULT_MAX_COVERAGE_PROBLEMS_SHOWN, 100);
         assert_eq!(DEFAULT_MAX_ENTRY_PROBLEMS_SHOWN, 5);
     }
@@ -573,9 +573,17 @@ mod config_values {
     }
 
     #[test]
+    fn both_versions() {
+        assert_eq!(config("version = 1\n").version, 1);
+        assert_eq!(config("version = 2\n").version, 2);
+    }
+
+    #[test]
     fn version_written_in_other_integer_forms() {
         assert_eq!(config("version = +1\n").version, 1);
         assert_eq!(config("version = 0x1\n").version, 1);
+        assert_eq!(config("version = +2\n").version, 2);
+        assert_eq!(config("version = 0b10\n").version, 2);
     }
 
     #[test]
@@ -619,7 +627,7 @@ mod version_errors {
 
     #[test]
     fn newer_version() {
-        assert_unsupported_version("version = 2\n", 2);
+        assert_unsupported_version("version = 3\n", 3);
         assert_unsupported_version("version = 999\n", 999);
         assert_unsupported_version("version = 4294967296\n", 4294967296);
         assert_unsupported_version("version = 9223372036854775807\n", i64::MAX);
@@ -627,8 +635,8 @@ mod version_errors {
 
     #[test]
     fn newer_version_is_reported_before_invalid_values() {
-        assert_unsupported_version("version = 2\nmax_entry_problems_shown = \"x\"\n", 2);
-        assert_unsupported_version("report = 3\nversion = 2\n", 2);
+        assert_unsupported_version("version = 3\nmax_entry_problems_shown = \"x\"\n", 3);
+        assert_unsupported_version("report = 3\nversion = 3\n", 3);
     }
 
     #[test]
@@ -694,7 +702,7 @@ mod value_errors {
 
     #[test]
     fn unknown_format_is_reported_after_the_version() {
-        assert_unsupported_version("version = 2\nformat = \"nope\"\n", 2);
+        assert_unsupported_version("version = 3\nformat = \"nope\"\n", 3);
         assert_invalid_version("version = 0\nformat = \"nope\"\n");
         assert_missing_version("format = \"nope\"\n");
     }
@@ -742,7 +750,7 @@ mod value_errors {
 
     #[test]
     fn invalid_coverage_command_is_reported_after_the_version() {
-        assert_unsupported_version("version = 2\ncoverage_command = \"\"\n", 2);
+        assert_unsupported_version("version = 3\ncoverage_command = \"\"\n", 3);
         assert_invalid_version("version = 0\ncoverage_command = 3\n");
         assert_missing_version("coverage_command = \"\"\n");
     }
@@ -942,36 +950,163 @@ mod formatting {
 
     #[test]
     fn minimal_frontmatter() {
-        let (frontmatter, _) = parse("+++\nversion = 1\n+++\n");
-        assert_eq!(format_frontmatter(&frontmatter), "+++\nversion = 1\n+++\n");
+        let (frontmatter, _) = parse("+++\nversion = 2\n+++\n");
+        assert_eq!(format_frontmatter(&frontmatter), "+++\nversion = 2\n+++\n");
     }
 
     #[test]
     fn block_is_written_as_read() {
-        let text = "+++\n# Excuse file\n\nversion   =   1  \nfoo = '''\n+++\n'''\n+++\n";
+        let text = "+++\n# Excuse file\n\nversion   =   2  \nfoo = '''\n+++\n'''\n+++\n";
         let (frontmatter, _) = parse(text);
         assert_eq!(format_frontmatter(&frontmatter), text);
     }
 
     #[test]
     fn body_is_not_written() {
-        let (frontmatter, _) = parse("+++\nversion = 1\n+++\nlib/a.ex:3 a1b2c3d4e5f6 r\n");
-        assert_eq!(format_frontmatter(&frontmatter), "+++\nversion = 1\n+++\n");
+        let (frontmatter, _) = parse("+++\nversion = 2\n+++\nlib/a.ex:3 a1b2c3d4e5f6 r\n");
+        assert_eq!(format_frontmatter(&frontmatter), "+++\nversion = 2\n+++\n");
     }
 
     #[test]
     fn delimiters_and_line_endings_are_normalized() {
-        let (frontmatter, _) = parse("\u{feff}+++ \t\r\nversion = 1\r\n+++  ");
-        assert_eq!(format_frontmatter(&frontmatter), "+++\nversion = 1\n+++\n");
+        let (frontmatter, _) = parse("\u{feff}+++ \t\r\nversion = 2\r\n+++  ");
+        assert_eq!(format_frontmatter(&frontmatter), "+++\nversion = 2\n+++\n");
     }
 
     #[test]
     fn written_frontmatter_parses_back() {
-        let text = "+++\r\n# c\r\nversion = 1\r\nfoo = 1\r\nformat = \"lcov\"\r\n+++\r\nbody\r\n";
+        let text = "+++\r\n# c\r\nversion = 2\r\nfoo = 1\r\nformat = \"lcov\"\r\n+++\r\nbody\r\n";
         let (frontmatter, _) = parse(text);
         let written = format_frontmatter(&frontmatter);
         let (reparsed, body) = parse(&written);
         assert_eq!(reparsed, frontmatter);
         assert_eq!(body, "");
+    }
+}
+
+mod version_written {
+    use super::*;
+
+    // The TOML block written for a frontmatter read with this block.
+    fn written(toml: &str) -> String {
+        let text = format_frontmatter(&parse(&block(toml)).0);
+        text.strip_prefix("+++\n")
+            .and_then(|text| text.strip_suffix("+++\n"))
+            .unwrap_or_else(|| panic!("expected two delimiters, got {text:?}"))
+            .to_string()
+    }
+
+    #[test]
+    fn version_1_becomes_2() {
+        assert_eq!(written("version = 1\n"), "version = 2\n");
+    }
+
+    #[test]
+    fn rest_of_the_line_is_kept() {
+        assert_eq!(written("version=1\n"), "version=2\n");
+        assert_eq!(
+            written("  version \t =   1  # version = 1\n"),
+            "  version \t =   2  # version = 1\n"
+        );
+    }
+
+    #[test]
+    fn rest_of_the_block_is_kept() {
+        assert_eq!(
+            written(
+                "# version = 1\n\nformat=\"lcov\" # c\nmax_entry_problems_shown = 1\nversion = 1\nreport = \"1\"\n"
+            ),
+            "# version = 1\n\nformat=\"lcov\" # c\nmax_entry_problems_shown = 1\nversion = 2\nreport = \"1\"\n"
+        );
+    }
+
+    #[test]
+    fn other_forms_of_the_integer() {
+        for one in ["+1", "0x1", "0x01", "0o1", "0b1", "0b0_1"] {
+            assert_eq!(
+                written(&format!("version = {one} # c\n")),
+                "version = 2 # c\n",
+                "{one:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn quoted_keys() {
+        assert_eq!(written("\"version\" = 1\n"), "\"version\" = 2\n");
+        assert_eq!(written("'version' = 1\n"), "'version' = 2\n");
+        assert_eq!(
+            written("\"\\u0076ersion\" = 1\n"),
+            "\"\\u0076ersion\" = 2\n"
+        );
+    }
+
+    #[test]
+    fn version_in_a_string_is_not_the_version() {
+        assert_eq!(
+            written("note = \"\"\"\nversion = 1\n\"\"\"\nversion = 1\n"),
+            "note = \"\"\"\nversion = 1\n\"\"\"\nversion = 2\n"
+        );
+        assert_eq!(
+            written("version = 1\nnote = '''\nversion = 1\n'''\n"),
+            "version = 2\nnote = '''\nversion = 1\n'''\n"
+        );
+    }
+
+    #[test]
+    fn version_of_a_table_is_not_the_version() {
+        assert_eq!(
+            written(
+                "tool = { version = 1 }\nother.version = 1\nversion = 1\n\n[section]\nversion = 1\n"
+            ),
+            "tool = { version = 1 }\nother.version = 1\nversion = 2\n\n[section]\nversion = 1\n"
+        );
+    }
+
+    #[test]
+    fn non_ascii_text_before_the_version() {
+        assert_eq!(
+            written("# café 日本語 😀\nversion = 1\n"),
+            "# café 日本語 😀\nversion = 2\n"
+        );
+    }
+
+    #[test]
+    fn crlf_block_with_a_bom() {
+        let (frontmatter, _) = parse("\u{feff}+++\r\n# c\r\nfoo = 1\r\nversion = 1\r\n+++\r\n");
+        assert_eq!(
+            format_frontmatter(&frontmatter),
+            "+++\n# c\nfoo = 1\nversion = 2\n+++\n"
+        );
+    }
+
+    #[test]
+    fn version_2_is_written_as_read() {
+        for toml in ["version = 2\n", "version = 0x2 # c\n", "version=+2\n"] {
+            assert_eq!(written(toml), toml);
+        }
+    }
+
+    #[test]
+    fn writing_does_not_change_what_was_read() {
+        let (frontmatter, _) = parse(&block("version = 1\n"));
+        let _ = format_frontmatter(&frontmatter);
+        assert_eq!(frontmatter.raw, "version = 1\n");
+        assert_eq!(frontmatter.config.version, 1);
+    }
+
+    #[test]
+    fn written_version_is_the_only_change_when_read_again() {
+        let (before, _) = parse(&block("version = 1\nformat = \"lcov\"\nfoo = 1\n"));
+        let (after, _) = parse(&format_frontmatter(&before));
+        assert_eq!(
+            after.config,
+            Config {
+                version: 2,
+                ..before.config.clone()
+            }
+        );
+        assert_eq!(after.unknown_keys, before.unknown_keys);
+        assert_eq!(after.line_count, before.line_count);
     }
 }

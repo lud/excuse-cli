@@ -1,4 +1,7 @@
 use super::*;
+use crate::excuse_document::{
+    CommentedEntry, Document, DocumentError, format_document, parse_document,
+};
 use crate::excuse_parser::ParseError;
 
 const H: &str = "a1b2c3d4e5f6";
@@ -19,11 +22,42 @@ fn new_error(path: &str, range: (u32, u32), hash: &str, reason: &str) -> EntryEr
     }
 }
 
+const FM: &str = "+++\nversion = 2\n+++\n";
+
+fn parse(body: &str) -> Result<Document, DocumentError> {
+    parse_document(format!("{FM}{body}").as_bytes())
+}
+
 fn parse_entry(line: &str) -> Entry {
-    match parse_line(line) {
-        Ok(Line::Entry(entry)) => entry,
+    match parse(line) {
+        Ok(document) if document.entries.len() == 1 => {
+            assert!(document.trailing_comments.is_empty(), "line {line:?}");
+            assert!(document.entries[0].comments.is_empty(), "line {line:?}");
+            document.entries[0].entry.clone()
+        }
         other => panic!("expected {line:?} to parse as an entry, got {other:?}"),
     }
+}
+
+fn parse_error(line: &str) -> EntryError {
+    match parse(line) {
+        Err(DocumentError::InvalidLines(mut errors)) if errors.len() == 1 => errors.remove(0).error,
+        other => panic!("expected {line:?} to have one error, got {other:?}"),
+    }
+}
+
+// The file holding this entry alone, without its frontmatter.
+fn written(entry: &Entry) -> String {
+    let mut document = parse("").expect("an empty document");
+    document.entries.push(CommentedEntry {
+        line: None,
+        comments: Vec::new(),
+        entry: entry.clone(),
+    });
+    let text = format_document(&document);
+    text.strip_prefix(FM)
+        .unwrap_or_else(|| panic!("expected the frontmatter first, got {text:?}"))
+        .to_string()
 }
 
 fn assert_entry(line: &str, path: &str, range: (u32, u32), reason: &str) {
@@ -35,50 +69,70 @@ fn assert_entry(line: &str, path: &str, range: (u32, u32), reason: &str) {
 }
 
 fn assert_comment(line: &str, text: &str) {
-    match parse_line(line) {
-        Ok(Line::Comment(comment)) => assert_eq!(comment, text, "line {line:?}"),
+    match parse(line) {
+        Ok(document) => {
+            assert!(document.entries.is_empty(), "line {line:?}");
+            assert_eq!(document.trailing_comments, [text], "line {line:?}");
+        }
         other => panic!("expected {line:?} to parse as a comment, got {other:?}"),
     }
 }
 
 fn assert_blank(line: &str) {
-    match parse_line(line) {
-        Ok(Line::Blank) => {}
+    match parse(line) {
+        Ok(document) => {
+            assert!(document.entries.is_empty(), "line {line:?}");
+            assert!(document.trailing_comments.is_empty(), "line {line:?}");
+        }
         other => panic!("expected {line:?} to parse as blank, got {other:?}"),
     }
 }
 
 fn assert_invalid_range(line: &str) {
-    match parse_line(line) {
-        Err(EntryError::InvalidRange(_)) => {}
+    match parse_error(line) {
+        EntryError::InvalidRange(_) => {}
         other => panic!("expected {line:?} to have an invalid range, got {other:?}"),
     }
 }
 
 fn assert_path_needs_quotes(line: &str, path: &str) {
-    match parse_line(line) {
-        Err(EntryError::PathNeedsQuotes(reported)) => assert_eq!(reported, path, "line {line:?}"),
+    match parse_error(line) {
+        EntryError::PathNeedsQuotes(reported) => assert_eq!(reported, path, "line {line:?}"),
         other => panic!("expected {line:?} to need quotes around {path:?}, got {other:?}"),
     }
 }
 
+fn assert_missing_range(line: &str) {
+    match parse_error(line) {
+        EntryError::MissingRange => {}
+        other => panic!("expected {line:?} to miss its range, got {other:?}"),
+    }
+}
+
+fn assert_missing_path(line: &str) {
+    match parse_error(line) {
+        EntryError::MissingPath => {}
+        other => panic!("expected {line:?} to miss its path, got {other:?}"),
+    }
+}
+
 fn assert_missing_hash(line: &str) {
-    match parse_line(line) {
-        Err(EntryError::MissingHash) => {}
+    match parse_error(line) {
+        EntryError::MissingHash => {}
         other => panic!("expected {line:?} to miss its hash, got {other:?}"),
     }
 }
 
 fn assert_invalid_hash(line: &str, hash: &str) {
-    match parse_line(line) {
-        Err(EntryError::InvalidHash(reported)) => assert_eq!(reported, hash, "line {line:?}"),
+    match parse_error(line) {
+        EntryError::InvalidHash(reported) => assert_eq!(reported, hash, "line {line:?}"),
         other => panic!("expected {line:?} to have the invalid hash {hash:?}, got {other:?}"),
     }
 }
 
 fn assert_missing_reason(line: &str) {
-    match parse_line(line) {
-        Err(EntryError::MissingReason) => {}
+    match parse_error(line) {
+        EntryError::MissingReason => {}
         other => panic!("expected {line:?} to miss its reason, got {other:?}"),
     }
 }
@@ -101,9 +155,9 @@ mod blank_lines {
 
     #[test]
     fn other_whitespace_is_not_blank() {
-        assert!(parse_line("\u{a0}").is_err());
-        assert!(parse_line("\u{3000}").is_err());
-        assert!(parse_line("\u{c}").is_err());
+        assert_path_needs_quotes("\u{a0}", "\u{a0}");
+        assert_path_needs_quotes("\u{3000}", "\u{3000}");
+        assert_path_needs_quotes("\u{c}", "\u{c}");
     }
 }
 
@@ -161,7 +215,7 @@ mod comments {
 
     #[test]
     fn non_breaking_space_before_the_hash_sign_is_not_indentation() {
-        assert!(!matches!(parse_line("\u{a0}# text"), Ok(Line::Comment(_))));
+        assert_invalid_range("\u{a0}# text");
     }
 }
 
@@ -349,8 +403,23 @@ mod field_separators {
     }
 
     #[test]
-    fn space_between_quoted_path_and_lines() {
-        assert_invalid_range(r#""a b.ex" :3 a1b2c3d4e5f6 r"#);
+    fn spaces_and_tabs_between_path_and_lines() {
+        assert_entry("a.ex :3 a1b2c3d4e5f6 r", "a.ex", (3, 3), "r");
+        assert_entry("a.ex \t  :3-4 a1b2c3d4e5f6 r", "a.ex", (3, 4), "r");
+        assert_entry(r#""a b.ex" :3 a1b2c3d4e5f6 r"#, "a b.ex", (3, 3), "r");
+        assert_entry("\"a b.ex\"\t:3 a1b2c3d4e5f6 r", "a b.ex", (3, 3), "r");
+    }
+
+    #[test]
+    fn other_whitespace_does_not_separate_path_and_lines() {
+        assert_path_needs_quotes("a.ex\u{a0}:3 a1b2c3d4e5f6 r", "a.ex\u{a0}");
+        assert_path_needs_quotes("a.ex\u{c}:3 a1b2c3d4e5f6 r", "a.ex\u{c}");
+    }
+
+    #[test]
+    fn space_between_colon_and_line_number() {
+        assert_invalid_range("a.ex: 3 a1b2c3d4e5f6 r");
+        assert_invalid_range("a.ex : 3 a1b2c3d4e5f6 r");
     }
 
     #[test]
@@ -376,11 +445,66 @@ mod range_errors {
     #[test]
     fn missing_colon() {
         assert_invalid_range("lib/a.ex a1b2c3d4e5f6 r");
+        assert_invalid_range(r#""my file.ex" a1b2c3d4e5f6 r"#);
     }
 
     #[test]
     fn missing_lines() {
         assert_invalid_range("lib/a.ex: a1b2c3d4e5f6 r");
+        assert_invalid_range("lib/a.ex : a1b2c3d4e5f6 r");
+    }
+
+    #[test]
+    fn path_and_colon_alone() {
+        assert_invalid_range("lib/a.ex:");
+        assert_invalid_range("lib/a.ex :");
+        assert_invalid_range(r#""my file.ex":"#);
+    }
+
+    #[test]
+    fn path_followed_by_a_comment_on_its_line() {
+        assert_invalid_range("lib/a.ex # why");
+        assert_invalid_range("lib/a.ex #why");
+        assert_invalid_range(r#""my file.ex" # why"#);
+    }
+
+    #[test]
+    fn path_followed_by_another_path_on_its_line() {
+        assert_invalid_range("lib/a.ex lib/b.ex");
+        assert_invalid_range("lib/a.ex lib/b.ex:3 a1b2c3d4e5f6 r");
+    }
+
+    #[test]
+    fn path_alone() {
+        assert_missing_range("lib/a.ex");
+        assert_missing_range("  lib/a.ex \t ");
+        assert_missing_range(r#""docs/my file.ex""#);
+        assert_missing_range("lib/été.ex");
+    }
+
+    #[test]
+    fn unusual_paths_alone() {
+        assert_missing_range("+++");
+        assert_missing_range("=======");
+        assert_missing_range("a1b2c3d4e5f6");
+        assert_missing_range("3");
+        assert_missing_range("*");
+    }
+
+    #[test]
+    fn lines_without_a_path() {
+        assert_missing_path(":3 a1b2c3d4e5f6 r");
+        assert_missing_path("  :3-4 a1b2c3d4e5f6 r");
+        assert_missing_path("::3 a1b2c3d4e5f6 r");
+    }
+
+    #[test]
+    fn missing_path_is_reported_before_other_fields() {
+        assert_missing_path(":3");
+        assert_missing_path(":3 xyz r");
+        assert_missing_path(":3 a1b2c3d4e5f6");
+        assert_missing_path(":0 a1b2c3d4e5f6 r");
+        assert_missing_path(":");
     }
 
     #[test]
@@ -440,16 +564,20 @@ mod range_errors {
     #[test]
     fn range_errors_keep_the_parser_error() {
         assert!(matches!(
-            parse_line("a.ex:0 a1b2c3d4e5f6 r"),
-            Err(EntryError::InvalidRange(ParseError::InvalidLineNo(_)))
+            parse_error("a.ex:0 a1b2c3d4e5f6 r"),
+            EntryError::InvalidRange(ParseError::InvalidLineNo(_))
         ));
         assert!(matches!(
-            parse_line("a.ex:5-3 a1b2c3d4e5f6 r"),
-            Err(EntryError::InvalidRange(ParseError::EndBeforeStart(_)))
+            parse_error("a.ex:5-3 a1b2c3d4e5f6 r"),
+            EntryError::InvalidRange(ParseError::EndBeforeStart(_))
         ));
         assert!(matches!(
-            parse_line("a.ex a1b2c3d4e5f6 r"),
-            Err(EntryError::InvalidRange(ParseError::Malformed(_)))
+            parse_error("a.ex a1b2c3d4e5f6 r"),
+            EntryError::InvalidRange(ParseError::Malformed(_))
+        ));
+        assert!(matches!(
+            parse_error("a.ex # why"),
+            EntryError::InvalidRange(ParseError::Malformed(_))
         ));
     }
 
@@ -467,7 +595,6 @@ mod quoting {
     #[test]
     fn unquoted_path_with_colon() {
         assert_path_needs_quotes("a:b.ex:3 a1b2c3d4e5f6 r", "a:b.ex");
-        assert_path_needs_quotes("::3 a1b2c3d4e5f6 r", ":");
         assert_path_needs_quotes("a.ex::3 a1b2c3d4e5f6 r", "a.ex:");
     }
 
@@ -499,6 +626,14 @@ mod quoting {
         assert_path_needs_quotes("a\u{1}b.ex:3 a1b2c3d4e5f6 r", "a\u{1}b.ex");
         assert_path_needs_quotes("a\u{7f}b.ex:3 a1b2c3d4e5f6 r", "a\u{7f}b.ex");
         assert_path_needs_quotes("a\u{b}b.ex:3 a1b2c3d4e5f6 r", "a\u{b}b.ex");
+    }
+
+    #[test]
+    fn unquoted_path_alone_on_its_line() {
+        assert_path_needs_quotes("lib/a#b.ex", "lib/a#b.ex");
+        assert_path_needs_quotes(r"lib\a.ex", r"lib\a.ex");
+        assert_path_needs_quotes("a\u{a0}b.ex", "a\u{a0}b.ex");
+        assert_path_needs_quotes(r#"a"b.ex"#, r#"a"b.ex"#);
     }
 
     #[test]
@@ -759,7 +894,10 @@ mod construction {
     #[test]
     fn entry_with_a_multi_line_reason_is_written_on_one_line() {
         let entry = entry("a.ex", (3, 3), H, "first\r\nsecond\n");
-        assert_eq!(format_entry(&entry), "a.ex:3 a1b2c3d4e5f6 first second");
+        assert_eq!(
+            written(&entry),
+            "\na.ex\n:3         a1b2c3d4e5f6 first second\n"
+        );
     }
 
     #[test]
@@ -773,46 +911,66 @@ mod construction {
 mod formatting {
     use super::*;
 
-    #[test]
-    fn single_line_entry() {
+    fn assert_written(range: (u32, u32), line: &str) {
         assert_eq!(
-            format_entry(&entry("lib/a.ex", (3, 3), H, "Some reason")),
-            "lib/a.ex:3 a1b2c3d4e5f6 Some reason"
+            written(&entry("lib/a.ex", range, H, "Some reason")),
+            format!("\nlib/a.ex\n{line}\n"),
+            "range {range:?}"
         );
     }
 
     #[test]
-    fn line_range_entry() {
-        assert_eq!(
-            format_entry(&entry("lib/a.ex", (10, 14), H, "Some reason")),
-            "lib/a.ex:10-14 a1b2c3d4e5f6 Some reason"
+    fn lines_are_padded_to_ten_characters() {
+        assert_written((3, 3), ":3         a1b2c3d4e5f6 Some reason");
+        assert_written((42, 42), ":42        a1b2c3d4e5f6 Some reason");
+        assert_written((10, 14), ":10-14     a1b2c3d4e5f6 Some reason");
+        assert_written((998, 1002), ":998-1002  a1b2c3d4e5f6 Some reason");
+    }
+
+    #[test]
+    fn lines_of_ten_characters() {
+        assert_written((1234, 1234), ":1234      a1b2c3d4e5f6 Some reason");
+        assert_written((1234, 5678), ":1234-5678 a1b2c3d4e5f6 Some reason");
+        assert_written(
+            (123456789, 123456789),
+            ":123456789 a1b2c3d4e5f6 Some reason",
         );
+    }
+
+    #[test]
+    fn longer_lines_are_followed_by_one_space() {
+        assert_written((9999, 10000), ":9999-10000 a1b2c3d4e5f6 Some reason");
+        assert_written((12345, 12399), ":12345-12399 a1b2c3d4e5f6 Some reason");
+        assert_written((u32::MAX, u32::MAX), ":4294967295 a1b2c3d4e5f6 Some reason");
     }
 
     #[test]
     fn path_that_needs_quotes() {
         assert_eq!(
-            format_entry(&entry("docs/my file.ex", (42, 42), H, "r")),
-            r#""docs/my file.ex":42 a1b2c3d4e5f6 r"#
+            written(&entry("docs/my file.ex", (42, 42), H, "r")),
+            "\n\"docs/my file.ex\"\n:42        a1b2c3d4e5f6 r\n"
         );
         assert_eq!(
-            format_entry(&entry("a\tb", (1, 2), H, "r")),
-            r#""a\tb":1-2 a1b2c3d4e5f6 r"#
+            written(&entry("a\tb", (1, 2), H, "r")),
+            "\n\"a\\tb\"\n:1-2       a1b2c3d4e5f6 r\n"
         );
     }
 
     #[test]
     fn reason_inner_whitespace_is_kept() {
         assert_eq!(
-            format_entry(&entry("a.ex", (3, 3), H, "a  b \t c")),
-            "a.ex:3 a1b2c3d4e5f6 a  b \t c"
+            written(&entry("a.ex", (3, 3), H, "a  b \t c")),
+            "\na.ex\n:3         a1b2c3d4e5f6 a  b \t c\n"
         );
     }
 
     #[test]
     fn parsed_entry_is_written_normalized() {
-        let parsed = parse_entry(" \t\"a.ex\":+03-0004 \t a1b2c3d4e5f6 \t some   reason \t ");
-        assert_eq!(format_entry(&parsed), "a.ex:3-4 a1b2c3d4e5f6 some   reason");
+        let parsed = parse_entry(" \t\"a.ex\" \t:+03-0004 \t a1b2c3d4e5f6 \t some   reason \t ");
+        assert_eq!(
+            written(&parsed),
+            "\na.ex\n:3-4       a1b2c3d4e5f6 some   reason\n"
+        );
     }
 }
 
@@ -849,6 +1007,9 @@ mod round_trip {
         "😀.ex",
         "*",
         "-",
+        "+++",
+        "=======",
+        "a1b2c3d4e5f6",
     ];
 
     const REASONS: &[&str] = &[
@@ -874,15 +1035,8 @@ mod round_trip {
                 for hash in HASHES {
                     for range in [(1, 1), (10, 14), (1, u32::MAX)] {
                         let entry = entry(path, range, hash, reason);
-                        let line = format_entry(&entry);
-                        match parse_line(&line) {
-                            Ok(Line::Entry(parsed)) => {
-                                assert_eq!(parsed, entry, "{entry:?} was formatted as {line:?}")
-                            }
-                            other => panic!(
-                                "{entry:?} was formatted as {line:?}, which parses as {other:?}"
-                            ),
-                        }
+                        let text = written(&entry);
+                        assert_eq!(parse_entry(&text), entry, "written as {text:?}");
                     }
                 }
             }

@@ -9,7 +9,7 @@ use std::os::unix::fs::symlink;
 // file, so its first body line is line 6. The report it configures does not
 // exist: `show` never reads it.
 const FRONTMATTER: &str =
-    "+++\nversion = 1\nformat = \"lcov\"\nreport = \"cover/lcov.info\"\n+++\n";
+    "+++\nversion = 2\nformat = \"lcov\"\nreport = \"cover/lcov.info\"\n+++\n";
 
 fn numbered(count: u32) -> String {
     (1..=count).map(|n| format!("line {n}\n")).collect()
@@ -252,7 +252,7 @@ mod entries {
         let tmp = TestDir::new();
         tmp.file(
             "proj/test-excuses.txt",
-            "+++\nversion = 1\nfoo = 1\nbar = 2\n+++\n",
+            "+++\nversion = 2\nfoo = 1\nbar = 2\n+++\n",
         );
         let (result, warnings) = run_with(&options(&tmp.path("proj")));
         result.expect("a response");

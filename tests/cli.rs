@@ -7,7 +7,7 @@ use std::path::Path;
 use std::process::{Command, Output};
 
 const FRONTMATTER: &str =
-    "+++\nversion = 1\nformat = \"lcov\"\nreport = \"cover/lcov.info\"\n+++\n";
+    "+++\nversion = 2\nformat = \"lcov\"\nreport = \"cover/lcov.info\"\n+++\n";
 const SOURCE: &str = "x\na\nb\ny\n";
 const REPORT: &str = "SF:lib/a.ex\nDA:1,1\nDA:2,0\nDA:3,0\nDA:4,1\nend_of_record\n";
 
@@ -286,7 +286,7 @@ fn add_writes_the_entry_and_exits_with_0() {
     assert_eq!(stderr(&output), "");
     assert_eq!(
         fs::read_to_string(tmp.path().join("test-excuses.txt")).expect("reading the excuses"),
-        format!("{FRONTMATTER}\nlib/a.ex:2-3 {A_B} a reason\n")
+        format!("{FRONTMATTER}\nlib/a.ex\n:2-3       {A_B} a reason\n")
     );
 
     let output = excuse(tmp.path(), &["check"]);
@@ -472,7 +472,7 @@ mod claude_code_hook {
         fs::write(cwd.join(".gitignore"), "cover/\n").expect("writing the ignore file");
         fs::write(
             cwd.join("test-excuses.txt"),
-            "+++\nversion = 1\nformat = \"lcov\"\nreport = \"cover/lcov.info\"\ncoverage_command = \"mkdir -p cover && cp lcov.src cover/lcov.info\"\n+++\n",
+            "+++\nversion = 2\nformat = \"lcov\"\nreport = \"cover/lcov.info\"\ncoverage_command = \"mkdir -p cover && cp lcov.src cover/lcov.info\"\n+++\n",
         )
         .expect("writing the excuse file");
         git(&cwd, &["init", "--quiet"]);

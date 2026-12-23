@@ -242,6 +242,14 @@ mod errors {
     }
 
     #[test]
+    fn invalid_excuse_file_describes_the_version_written() {
+        let text = without_final_newline(include_str!("excuse_file_invalid.md"));
+        assert!(text.contains("`version = 2`"), "{text}");
+        assert!(!text.contains("`version = 1`"), "{text}");
+        assert!(text.contains("The path can be on a line above"), "{text}");
+    }
+
+    #[test]
     fn a_code_shared_by_several_errors() {
         assert_eq!(
             error_text("excuse_file_unreadable"),

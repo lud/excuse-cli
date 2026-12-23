@@ -3,7 +3,7 @@ use std::io::Write;
 use crate::coverage_format::CoverageFormat;
 use crate::error::Error;
 use crate::excuse_frontmatter::{
-    DEFAULT_MAX_COVERAGE_PROBLEMS_SHOWN, DEFAULT_MAX_ENTRY_PROBLEMS_SHOWN,
+    DEFAULT_MAX_COVERAGE_PROBLEMS_SHOWN, DEFAULT_MAX_ENTRY_PROBLEMS_SHOWN, SUPPORTED_VERSION,
 };
 use crate::exit_codes::Status;
 use crate::paths::{self, EXCUSE_FILE_NAME};
@@ -93,7 +93,7 @@ fn frontmatter_text(
     all_defaults: bool,
 ) -> String {
     let mut text = format!(
-        "+++\nversion = 1\nformat = \"{}\"\nreport = {}\n",
+        "+++\nversion = {SUPPORTED_VERSION}\nformat = \"{}\"\nreport = {}\n",
         format.name(),
         toml_basic_string(report)
     );

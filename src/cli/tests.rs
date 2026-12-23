@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 const A_B: &str = "c60f8ba575c1";
 
 const FRONTMATTER: &str =
-    "+++\nversion = 1\nformat = \"lcov\"\nreport = \"cover/lcov.info\"\n+++\n";
+    "+++\nversion = 2\nformat = \"lcov\"\nreport = \"cover/lcov.info\"\n+++\n";
 
 // `lib/a.ex`: line 1 covered, lines 2 and 3 (`a`, `b`) uncovered, line 4 covered.
 const SOURCE: &str = "x\na\nb\ny\n";
@@ -261,7 +261,7 @@ mod global_options {
         let tmp = project("");
         tmp.file(
             "proj/lib/custom.txt",
-            "+++\nversion = 1\nformat = \"lcov\"\nreport = \"../cover/lib.info\"\n+++\n",
+            "+++\nversion = 2\nformat = \"lcov\"\nreport = \"../cover/lib.info\"\n+++\n",
         );
         tmp.file("proj/cover/lib.info", "SF:a.ex\nDA:1,1\nend_of_record\n");
         let cwd = tmp.path("proj");
@@ -395,7 +395,7 @@ mod errors {
         let tmp = project("");
         tmp.file(
             "proj/test-excuses.txt",
-            "+++\nversion = 1\nformat = \"cobertura\"\nreport = \"cover/lcov.info\"\n+++\n",
+            "+++\nversion = 2\nformat = \"cobertura\"\nreport = \"cover/lcov.info\"\n+++\n",
         );
         let output = excuse(&tmp.path("proj/lib"), &["check"]);
         assert_eq!(output.code, CANNOT_RUN);
@@ -442,7 +442,7 @@ mod warnings {
         tmp.file("proj/lcov.info", "SF:lib/a.ex\nDA:1,1\nend_of_record\n");
         tmp.file(
             "proj/test-excuses.txt",
-            "+++\nversion = 1\ncolour = true\nformat = \"lcov\"\nreport = \"lcov.info\"\nshape = 1\n+++\n",
+            "+++\nversion = 2\ncolour = true\nformat = \"lcov\"\nreport = \"lcov.info\"\nshape = 1\n+++\n",
         );
         tmp
     }
@@ -478,7 +478,7 @@ mod warnings {
         let tmp = TestDir::new();
         tmp.file(
             "proj/test-excuses.txt",
-            "+++\nversion = 1\ncolour = true\n+++\n",
+            "+++\nversion = 2\ncolour = true\n+++\n",
         );
         let output = excuse(&tmp.path("proj"), &["check"]);
         assert_eq!(output.code, CANNOT_RUN);
@@ -498,7 +498,7 @@ mod warnings {
         let tmp = TestDir::new();
         tmp.file(
             "proj/test-excuses.txt",
-            "+++\nversion = 1\ncolour = true\n+++\n",
+            "+++\nversion = 2\ncolour = true\n+++\n",
         );
         let output = excuse(&tmp.path("proj"), &["check", "--format", "json"]);
         assert_eq!(output.code, CANNOT_RUN);
@@ -1203,7 +1203,7 @@ mod add_command {
         assert_eq!(output.stderr, "");
         assert_eq!(
             excuses(&tmp),
-            format!("{FRONTMATTER}\nlib/a.ex:2-3 {A_B} a reason\n")
+            format!("{FRONTMATTER}\nlib/a.ex\n:2-3       {A_B} a reason\n")
         );
 
         let output = excuse(&tmp.path("proj"), &["check"]);
@@ -1236,7 +1236,7 @@ mod add_command {
         assert_eq!(output.stderr, "");
         assert_eq!(
             excuses(&tmp),
-            format!("{FRONTMATTER}\nlib/a.ex:2-3 {A_B} a reason\n")
+            format!("{FRONTMATTER}\nlib/a.ex\n:2-3       {A_B} a reason\n")
         );
     }
 
@@ -1289,7 +1289,7 @@ mod add_command {
         let written = excuses(&tmp);
         assert!(
             written.starts_with(&format!(
-                "{FRONTMATTER}\nlib/a.ex:2 {A} a reason\nlib/a.ex:3 "
+                "{FRONTMATTER}\nlib/a.ex\n:2         {A} a reason\n:3         "
             )),
             "{written}"
         );
@@ -1311,7 +1311,7 @@ mod add_command {
         );
         assert_eq!(
             excuses(&tmp),
-            format!("{FRONTMATTER}\nlib/a.ex:2-3 {A_B} Debug helper\n")
+            format!("{FRONTMATTER}\nlib/a.ex\n:2-3       {A_B} Debug helper\n")
         );
     }
 
@@ -1330,7 +1330,7 @@ mod add_command {
         );
         assert_eq!(
             excuses(&tmp),
-            format!("{FRONTMATTER}\nlib/a.ex:2-3 {A_B} a reason\n")
+            format!("{FRONTMATTER}\nlib/a.ex\n:2-3       {A_B} a reason\n")
         );
     }
 
@@ -1350,7 +1350,7 @@ mod add_command {
         );
         assert_eq!(
             std::fs::read_to_string(tmp.path("proj/custom.txt")).expect("reading custom.txt"),
-            format!("{FRONTMATTER}\nlib/a.ex:2-3 {A_B} a reason\n")
+            format!("{FRONTMATTER}\nlib/a.ex\n:2-3       {A_B} a reason\n")
         );
         assert_unchanged(&tmp, "");
     }
@@ -1390,7 +1390,7 @@ mod add_command {
             );
             assert_eq!(
                 excuses(&tmp),
-                format!("{FRONTMATTER}\nlib/a.ex:2-3 {A_B} a reason\n"),
+                format!("{FRONTMATTER}\nlib/a.ex\n:2-3       {A_B} a reason\n"),
                 "args {args:?}"
             );
         }
@@ -1440,7 +1440,7 @@ mod add_command {
         assert_eq!(output.code, OK, "{}", output.stderr);
         assert_eq!(
             excuses(&tmp),
-            format!("{FRONTMATTER}\nlib/a.ex:2-3 {A_B} a reason\n")
+            format!("{FRONTMATTER}\nlib/a.ex\n:2-3       {A_B} a reason\n")
         );
     }
 
@@ -1458,7 +1458,7 @@ mod add_command {
         assert_eq!(output.code, OK, "{}", output.stderr);
         let written = excuses(&tmp);
         assert!(
-            written.starts_with(&format!("{FRONTMATTER}\nlib/a.ex:1 ")),
+            written.starts_with(&format!("{FRONTMATTER}\nlib/a.ex\n:1         ")),
             "{written}"
         );
     }
@@ -1482,7 +1482,7 @@ mod add_command {
             assert_eq!(output.code, OK, "args {args:?}: {}", output.stderr);
             assert_eq!(
                 excuses(&tmp),
-                format!("{FRONTMATTER}\nlib/a.ex:2-3 {A_B} {reason}\n"),
+                format!("{FRONTMATTER}\nlib/a.ex\n:2-3       {A_B} {reason}\n"),
                 "args {args:?}"
             );
         }
@@ -1684,7 +1684,7 @@ mod add_command {
 
     #[test]
     fn warnings_come_before_the_response_in_text_only() {
-        let frontmatter = "+++\nversion = 1\ncolour = true\nformat = \"lcov\"\nreport = \"cover/lcov.info\"\n+++\n";
+        let frontmatter = "+++\nversion = 2\ncolour = true\nformat = \"lcov\"\nreport = \"cover/lcov.info\"\n+++\n";
         for json in [false, true] {
             let tmp = project("");
             tmp.file("proj/test-excuses.txt", frontmatter);
@@ -1867,7 +1867,9 @@ mod rm_command {
         assert_eq!(output.stderr, "");
         assert_eq!(
             excuses(&tmp),
-            format!("{FRONTMATTER}\n# Legacy parser helpers\nlib/b.ex:4 {H} Unreachable\n")
+            format!(
+                "{FRONTMATTER}\nlib/b.ex\n# Legacy parser helpers\n:4         {H} Unreachable\n"
+            )
         );
     }
 
@@ -2139,7 +2141,7 @@ mod rm_command {
 
     #[test]
     fn warnings_come_before_the_response_in_text_only() {
-        let frontmatter = "+++\nversion = 1\ncolour = true\n+++\n";
+        let frontmatter = "+++\nversion = 2\ncolour = true\n+++\n";
         for json in [false, true] {
             let tmp = project("");
             tmp.file(
@@ -2313,7 +2315,7 @@ mod rehash_command {
         assert_eq!(
             excuses(&tmp),
             format!(
-                "{FRONTMATTER}\nlib/a.ex:2-3 {A_B} Debug helper\nlib/x.ex:1 {OLD} other file\n"
+                "{FRONTMATTER}\nlib/a.ex\n:2-3       {A_B} Debug helper\n\nlib/x.ex\n:1         {OLD} other file\n"
             )
         );
     }
@@ -2370,7 +2372,7 @@ mod rehash_command {
         assert_eq!(output.code, OK, "{}", output.stderr);
         assert_eq!(
             json_line(&output.stdout)["unchanged"],
-            json!([{"line": 7, "range": "lib/a.ex:2-3"}, {"line": 8, "range": "lib/x.ex:1"}])
+            json!([{"line": 8, "range": "lib/a.ex:2-3"}, {"line": 11, "range": "lib/x.ex:1"}])
         );
     }
 
@@ -2387,7 +2389,7 @@ mod rehash_command {
             assert_eq!(
                 excuses(&tmp),
                 format!(
-                    "{FRONTMATTER}\nlib/a.ex:2-3 {A_B} Debug helper\nlib/x.ex:1 {OLD} other file\n"
+                    "{FRONTMATTER}\nlib/a.ex\n:2-3       {A_B} Debug helper\n\nlib/x.ex\n:1         {OLD} other file\n"
                 ),
                 "args {args:?}"
             );
@@ -2444,7 +2446,7 @@ mod rehash_command {
         );
         assert_eq!(
             std::fs::read_to_string(tmp.path("proj/config/custom.txt")).expect("reading"),
-            format!("{FRONTMATTER}\na.ex:1-2 {A_B} custom\n")
+            format!("{FRONTMATTER}\na.ex\n:1-2       {A_B} custom\n")
         );
         assert_eq!(
             excuses(&tmp),
@@ -2612,7 +2614,7 @@ mod rehash_command {
 
     #[test]
     fn warnings_come_before_the_response_in_text_only() {
-        let frontmatter = "+++\nversion = 1\ncolour = true\n+++\n";
+        let frontmatter = "+++\nversion = 2\ncolour = true\n+++\n";
         for json in [false, true] {
             let tmp = project("");
             tmp.file(
@@ -2820,7 +2822,7 @@ mod relocate_command {
         assert_eq!(output.stderr, "");
         assert_eq!(
             excuses(&tmp),
-            format!("{FRONTMATTER}\nlib/a.ex:2-3 {A_B} Debug helper\n")
+            format!("{FRONTMATTER}\nlib/a.ex\n:2-3       {A_B} Debug helper\n")
         );
     }
 
@@ -2877,7 +2879,7 @@ mod relocate_command {
         assert_eq!(
             excuses(&tmp),
             format!(
-                "{FRONTMATTER}\nlib/a.ex:2-3 {A_B} Debug helper\nlib/gone.ex:1 {GONE} Unreachable\n"
+                "{FRONTMATTER}\nlib/a.ex\n:2-3       {A_B} Debug helper\n\nlib/gone.ex\n:1         {GONE} Unreachable\n"
             )
         );
     }
@@ -2924,7 +2926,7 @@ mod relocate_command {
         tmp.file(
             "proj/test-excuses.txt",
             format!(
-                "+++\nversion = 1\nmax_entry_problems_shown = 1\n+++\nlib/gone.ex:1 {GONE} one\nlib/gone.ex:2 {GONE} two\n"
+                "+++\nversion = 2\nmax_entry_problems_shown = 1\n+++\nlib/gone.ex:1 {GONE} one\nlib/gone.ex:2 {GONE} two\n"
             ),
         );
         tmp.file("proj/lib/gone.ex", "z\nw\n");
@@ -2984,7 +2986,7 @@ mod relocate_command {
         );
         assert_eq!(
             std::fs::read_to_string(tmp.path("proj/config/custom.txt")).expect("reading"),
-            format!("{FRONTMATTER}\na.ex:2-3 {A_B} custom\n")
+            format!("{FRONTMATTER}\na.ex\n:2-3       {A_B} custom\n")
         );
         assert_eq!(
             excuses(&tmp),
@@ -2998,7 +3000,7 @@ mod relocate_command {
         tmp.file("proj/lib/a.ex", "x\na\nb\n");
         tmp.file(
             "proj/test-excuses.txt",
-            format!("+++\nversion = 1\n+++\nlib/a.ex:1-2 {A_B} r\n"),
+            format!("+++\nversion = 2\n+++\nlib/a.ex:1-2 {A_B} r\n"),
         );
         let output = excuse(&tmp.path("proj"), &["relocate"]);
         assert_eq!(output.code, OK, "{}", output.stderr);
@@ -3022,7 +3024,7 @@ mod relocate_command {
 
     #[test]
     fn warnings_come_before_the_response_in_text_only() {
-        let frontmatter = "+++\nversion = 1\ncolour = true\n+++\n";
+        let frontmatter = "+++\nversion = 2\ncolour = true\n+++\n";
         for json in [false, true] {
             let tmp = project("");
             tmp.file(
@@ -3135,7 +3137,7 @@ mod init_command {
     use crate::init_text::render_init;
 
     const WRITTEN: &str =
-        "+++\nversion = 1\nformat = \"lcov\"\nreport = \"cover/lcov.info\"\n+++\n";
+        "+++\nversion = 2\nformat = \"lcov\"\nreport = \"cover/lcov.info\"\n+++\n";
 
     fn read(path: &str) -> String {
         std::fs::read_to_string(path).expect("reading the excuse file")
@@ -3252,7 +3254,7 @@ mod init_command {
         );
         assert_eq!(
             read(&tmp.path("proj/test-excuses.txt")),
-            "+++\nversion = 1\nformat = \"lcov\"\nreport = \"cover/lcov.info\"\n\
+            "+++\nversion = 2\nformat = \"lcov\"\nreport = \"cover/lcov.info\"\n\
              coverage_command = \"cd .. && mix coveralls.lcov\"\n+++\n"
         );
     }
@@ -3302,7 +3304,7 @@ mod init_command {
         assert_eq!(output.code, OK, "{}", output.stderr);
         assert_eq!(
             read(&tmp.path("proj/test-excuses.txt")),
-            "+++\nversion = 1\nformat = \"lcov\"\nreport = \"cover/lcov.info\"\n\
+            "+++\nversion = 2\nformat = \"lcov\"\nreport = \"cover/lcov.info\"\n\
              coverage_command = \"-x\"\n+++\n"
         );
     }
@@ -3325,7 +3327,7 @@ mod init_command {
         assert_eq!(output.code, OK, "{}", output.stderr);
         assert_eq!(
             read(&tmp.path("proj/test-excuses.txt")),
-            "+++\nversion = 1\nformat = \"lcov\"\nreport = \"cover/lcov.info\"\n\
+            "+++\nversion = 2\nformat = \"lcov\"\nreport = \"cover/lcov.info\"\n\
              max_coverage_problems_shown = 100\nmax_entry_problems_shown = 5\n+++\n"
         );
     }
@@ -3581,7 +3583,7 @@ mod init_command {
         assert_eq!(output.code, OK, "{}", output.stderr);
         assert_eq!(
             read(&tmp.path("proj/test-excuses.txt")),
-            format!("{WRITTEN}\nlib/a.ex:2-3 {A_B} a reason\n")
+            format!("{WRITTEN}\nlib/a.ex\n:2-3       {A_B} a reason\n")
         );
     }
 }
@@ -4016,7 +4018,7 @@ mod check_run_coverage {
 
     fn frontmatter(command: &str) -> String {
         format!(
-            "+++\nversion = 1\nformat = \"lcov\"\nreport = \"cover/lcov.info\"\ncoverage_command = \"{command}\"\n+++\n"
+            "+++\nversion = 2\nformat = \"lcov\"\nreport = \"cover/lcov.info\"\ncoverage_command = \"{command}\"\n+++\n"
         )
     }
 
@@ -4252,7 +4254,7 @@ mod check_run_coverage {
         tmp.file(
             "proj/test-excuses.txt",
             format!(
-                "+++\nversion = 1\nformat = \"lcov\"\nreport = \"cover/lcov.info\"\n\
+                "+++\nversion = 2\nformat = \"lcov\"\nreport = \"cover/lcov.info\"\n\
                  coverage_command = \"{command}\"\nfoo = 1\n+++\n"
             ),
         );
@@ -4604,7 +4606,7 @@ mod hook_check {
 
     fn excuse_file(command: &str, entries: &str) -> String {
         format!(
-            "+++\nversion = 1\nformat = \"lcov\"\nreport = \"cover/lcov.info\"\ncoverage_command = \"{command}\"\n+++\n{entries}"
+            "+++\nversion = 2\nformat = \"lcov\"\nreport = \"cover/lcov.info\"\ncoverage_command = \"{command}\"\n+++\n{entries}"
         )
     }
 
@@ -5263,7 +5265,7 @@ mod explain_command {
         let tmp = TestDir::new();
         tmp.file(
             "proj/test-excuses.txt",
-            "+++\nversion = 1\ncolour = true\n+++\n",
+            "+++\nversion = 2\ncolour = true\n+++\n",
         );
         let output = excuse(&tmp.path("proj"), &["explain", "check", "stale"]);
         assert_eq!(output.code, OK, "{}", output.stderr);

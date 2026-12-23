@@ -3,11 +3,12 @@ use std::iter::Peekable;
 use thiserror::Error;
 
 use crate::coverage_format::CoverageFormat;
+use toml::de::DeTable;
 use toml::{Table, Value};
 use toml_parser::Source;
 use toml_parser::lexer::Lexer;
 
-pub(crate) const SUPPORTED_VERSION: u32 = 1;
+pub(crate) const SUPPORTED_VERSION: u32 = 2;
 pub(crate) const DEFAULT_MAX_COVERAGE_PROBLEMS_SHOWN: u32 = 100;
 pub(crate) const DEFAULT_MAX_ENTRY_PROBLEMS_SHOWN: u32 = 5;
 
@@ -109,7 +110,13 @@ pub(crate) fn parse_frontmatter(text: &str) -> Result<(Frontmatter, &str), Front
 }
 
 pub(crate) fn format_frontmatter(frontmatter: &Frontmatter) -> String {
-    format!("{DELIMITER}\n{}{DELIMITER}\n", frontmatter.raw)
+    let mut raw = frontmatter.raw.clone();
+    if frontmatter.config.version < SUPPORTED_VERSION {
+        let table = DeTable::parse(&frontmatter.raw).expect("the block was parsed when read");
+        let version = &table.get_ref()[KEY_VERSION];
+        raw.replace_range(version.span(), &SUPPORTED_VERSION.to_string());
+    }
+    format!("{DELIMITER}\n{raw}{DELIMITER}\n")
 }
 
 fn is_delimiter(line: &str) -> bool {
@@ -168,10 +175,10 @@ fn read_version(table: &Table) -> Result<u32, FrontmatterError> {
 
     match table.get(KEY_VERSION) {
         None => Err(FrontmatterError::MissingVersion),
-        Some(Value::Integer(version)) if *version == supported => Ok(SUPPORTED_VERSION),
         Some(Value::Integer(version)) if *version > supported => {
             Err(FrontmatterError::UnsupportedVersion(*version))
         }
+        Some(Value::Integer(version)) if *version >= 1 => Ok(*version as u32),
         Some(_) => Err(FrontmatterError::InvalidVersion),
     }
 }

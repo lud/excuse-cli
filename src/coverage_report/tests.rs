@@ -20,7 +20,7 @@ fn file(path: &str, lines: &[(u32, bool)]) -> ReportFile {
 
 fn config(format: Option<CoverageFormat>, report: Option<&str>) -> Config {
     Config {
-        version: 1,
+        version: 2,
         format,
         report: report.map(str::to_string),
         coverage_command: None,

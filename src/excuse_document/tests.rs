@@ -1,7 +1,7 @@
 use super::*;
 use crate::excuse_entry::Entry;
 
-const FM: &str = "+++\nversion = 1\n+++\n";
+const FM: &str = "+++\nversion = 2\n+++\n";
 const H: &str = "a1b2c3d4e5f6";
 
 fn text(body: &str) -> String {
@@ -100,15 +100,15 @@ mod parsing {
     #[test]
     fn frontmatter_alone() {
         let document = parse("");
-        assert_eq!(document.frontmatter.raw, "version = 1\n");
-        assert_eq!(document.frontmatter.config.version, 1);
+        assert_eq!(document.frontmatter.raw, "version = 2\n");
+        assert_eq!(document.frontmatter.config.version, 2);
         assert!(document.entries.is_empty());
         assert!(document.trailing_comments.is_empty());
     }
 
     #[test]
     fn frontmatter_without_final_newline() {
-        let document = parse_text("+++\nversion = 1\n+++");
+        let document = parse_text("+++\nversion = 2\n+++");
         assert!(document.entries.is_empty());
         assert!(document.trailing_comments.is_empty());
     }
@@ -187,11 +187,11 @@ mod parsing {
     #[test]
     fn frontmatter_is_read() {
         let document = parse_text(
-            "+++\n# c\nversion = 1\nformat = \"lcov\"\nfoo = 1\n+++\na.ex:1 a1b2c3d4e5f6 r\n",
+            "+++\n# c\nversion = 2\nformat = \"lcov\"\nfoo = 1\n+++\na.ex:1 a1b2c3d4e5f6 r\n",
         );
         assert_eq!(
             document.frontmatter.raw,
-            "# c\nversion = 1\nformat = \"lcov\"\nfoo = 1\n"
+            "# c\nversion = 2\nformat = \"lcov\"\nfoo = 1\n"
         );
         assert_eq!(document.frontmatter.unknown_keys, ["foo"]);
         assert_eq!(unlined(&document), [plain("a.ex", (1, 1), "r")]);
@@ -199,13 +199,15 @@ mod parsing {
 
     #[test]
     fn bom_is_accepted() {
-        let document = parse_text("\u{feff}+++\nversion = 1\n+++\na.ex:1 a1b2c3d4e5f6 r\n");
+        let document = parse_text("\u{feff}+++\nversion = 2\n+++\na.ex:1 a1b2c3d4e5f6 r\n");
         assert_eq!(unlined(&document), [plain("a.ex", (1, 1), "r")]);
     }
 
     #[test]
-    fn delimiter_line_in_the_body_is_an_invalid_line() {
+    fn delimiter_line_in_the_body_is_a_path() {
         assert_eq!(error_lines("a.ex:1 a1b2c3d4e5f6 r\n+++\n"), [5]);
+        let document = parse("+++\n:1 a1b2c3d4e5f6 r\n");
+        assert_eq!(unlined(&document), [plain("+++", (1, 1), "r")]);
     }
 }
 
@@ -329,15 +331,548 @@ mod comments {
     }
 }
 
+mod inherited_paths {
+    use super::*;
+
+    #[test]
+    fn path_on_the_line_above() {
+        let document = parse("lib/a.ex\n:3 a1b2c3d4e5f6 Some reason\n");
+        assert_eq!(
+            unlined(&document),
+            [plain("lib/a.ex", (3, 3), "Some reason")]
+        );
+        assert!(document.trailing_comments.is_empty());
+    }
+
+    #[test]
+    fn entries_share_the_path_above_them() {
+        let document = parse(
+            "a.ex\n:1 a1b2c3d4e5f6 one\n:2-3 a1b2c3d4e5f6 two\n\nb.ex\n:4 a1b2c3d4e5f6 three\n:5 a1b2c3d4e5f6 four\n",
+        );
+        assert_eq!(
+            unlined(&document),
+            [
+                plain("a.ex", (1, 1), "one"),
+                plain("a.ex", (2, 3), "two"),
+                plain("b.ex", (4, 4), "three"),
+                plain("b.ex", (5, 5), "four"),
+            ]
+        );
+    }
+
+    #[test]
+    fn path_written_on_the_line_of_an_entry_is_shared_too() {
+        let document = parse(
+            "a.ex:1 a1b2c3d4e5f6 one\n:2 a1b2c3d4e5f6 two\nb.ex :3 a1b2c3d4e5f6 three\n:4 a1b2c3d4e5f6 four\n",
+        );
+        assert_eq!(
+            unlined(&document),
+            [
+                plain("a.ex", (1, 1), "one"),
+                plain("a.ex", (2, 2), "two"),
+                plain("b.ex", (3, 3), "three"),
+                plain("b.ex", (4, 4), "four"),
+            ]
+        );
+    }
+
+    #[test]
+    fn entry_with_its_path_in_the_middle_of_a_group() {
+        let document = parse(
+            "a.ex\n:1 a1b2c3d4e5f6 one\nb.ex:2 a1b2c3d4e5f6 two\n:3 a1b2c3d4e5f6 three\na.ex:4 a1b2c3d4e5f6 four\n",
+        );
+        assert_eq!(
+            unlined(&document),
+            [
+                plain("a.ex", (1, 1), "one"),
+                plain("b.ex", (2, 2), "two"),
+                plain("b.ex", (3, 3), "three"),
+                plain("a.ex", (4, 4), "four"),
+            ]
+        );
+    }
+
+    #[test]
+    fn same_path_written_several_times() {
+        let document = parse(
+            "a.ex\n:1 a1b2c3d4e5f6 one\na.ex\n:2 a1b2c3d4e5f6 two\nb.ex\n:1 a1b2c3d4e5f6 r\na.ex\n:3 a1b2c3d4e5f6 three\n",
+        );
+        assert_eq!(
+            refs(&document),
+            [
+                ("a.ex".to_string(), (1, 1)),
+                ("a.ex".to_string(), (2, 2)),
+                ("b.ex".to_string(), (1, 1)),
+                ("a.ex".to_string(), (3, 3)),
+            ]
+        );
+    }
+
+    #[test]
+    fn quoted_path_is_shared() {
+        let document = parse(
+            "\"docs/my \\\"file\\\".ex\"\n:1 a1b2c3d4e5f6 one\n:2 a1b2c3d4e5f6 two\n\"a:3\"\n:4 a1b2c3d4e5f6 three\n",
+        );
+        assert_eq!(
+            unlined(&document),
+            [
+                plain("docs/my \"file\".ex", (1, 1), "one"),
+                plain("docs/my \"file\".ex", (2, 2), "two"),
+                plain("a:3", (4, 4), "three"),
+            ]
+        );
+    }
+
+    #[test]
+    fn path_is_shared_as_written() {
+        let document = parse("./lib/x/../a.ex\n:1 a1b2c3d4e5f6 r\n:2 a1b2c3d4e5f6 r\n");
+        assert_eq!(
+            refs(&document),
+            [
+                ("./lib/x/../a.ex".to_string(), (1, 1)),
+                ("./lib/x/../a.ex".to_string(), (2, 2)),
+            ]
+        );
+    }
+
+    #[test]
+    fn blank_lines_between_a_path_and_its_entries() {
+        let document = parse(
+            "\na.ex\n\n  \t\n:1 a1b2c3d4e5f6 one\n\n\n:2 a1b2c3d4e5f6 two\n\nb.ex\n\n:3 a1b2c3d4e5f6 three\n",
+        );
+        assert_eq!(
+            unlined(&document),
+            [
+                plain("a.ex", (1, 1), "one"),
+                plain("a.ex", (2, 2), "two"),
+                plain("b.ex", (3, 3), "three"),
+            ]
+        );
+    }
+
+    #[test]
+    fn indentation_and_spacing() {
+        let document =
+            parse("  a.ex \t \n\t:1    a1b2c3d4e5f6\tone\n    :+02-0003 a1b2c3d4e5f6   two  \n");
+        assert_eq!(
+            unlined(&document),
+            [plain("a.ex", (1, 1), "one"), plain("a.ex", (2, 3), "two")]
+        );
+    }
+
+    #[test]
+    fn crlf_lines() {
+        let document = parse_text(
+            "+++\r\nversion = 2\r\n+++\r\n\r\na.ex\r\n# why\r\n:1 a1b2c3d4e5f6 one\r\n\r\n:2 a1b2c3d4e5f6 two\r\n",
+        );
+        assert_eq!(
+            unlined(&document),
+            [
+                commented(&["# why"], "a.ex", (1, 1), "one"),
+                plain("a.ex", (2, 2), "two")
+            ]
+        );
+    }
+
+    #[test]
+    fn last_entry_without_newline() {
+        let document = parse("a.ex\n:1 a1b2c3d4e5f6 one\n:2 a1b2c3d4e5f6 two");
+        assert_eq!(
+            unlined(&document),
+            [plain("a.ex", (1, 1), "one"), plain("a.ex", (2, 2), "two")]
+        );
+    }
+
+    #[test]
+    fn version_1_files_are_read_by_the_same_rules() {
+        let document = parse_text(
+            "+++\nversion = 1\n+++\na.ex:1 a1b2c3d4e5f6 one\n:2 a1b2c3d4e5f6 two\nb.ex\n# why\n:3 a1b2c3d4e5f6 three\n",
+        );
+        assert_eq!(document.frontmatter.config.version, 1);
+        assert_eq!(
+            unlined(&document),
+            [
+                plain("a.ex", (1, 1), "one"),
+                plain("a.ex", (2, 2), "two"),
+                commented(&["# why"], "b.ex", (3, 3), "three"),
+            ]
+        );
+    }
+
+    #[test]
+    fn line_of_an_entry_is_the_line_of_its_colon() {
+        assert_eq!(
+            entry_lines(
+                "\na.ex\n# why\n\n:1 a1b2c3d4e5f6 r\n:2 a1b2c3d4e5f6 r\n\n# more\n:3 a1b2c3d4e5f6 r\nb.ex:1 a1b2c3d4e5f6 r\n"
+            ),
+            [Some(8), Some(9), Some(12), Some(13)]
+        );
+    }
+}
+
+mod comments_of_grouped_entries {
+    use super::*;
+
+    #[test]
+    fn comment_between_a_path_and_its_colon() {
+        let document = parse("a.ex\n# why\n:1 a1b2c3d4e5f6 r\n");
+        assert_eq!(
+            unlined(&document),
+            [commented(&["# why"], "a.ex", (1, 1), "r")]
+        );
+        assert!(document.trailing_comments.is_empty());
+    }
+
+    #[test]
+    fn comments_above_and_below_the_path_are_kept_in_order() {
+        let document = parse(
+            "# one\n\n# two\na.ex\n\n  # three\n\n# four\n:1 a1b2c3d4e5f6 r\n:2 a1b2c3d4e5f6 r\n",
+        );
+        assert_eq!(
+            unlined(&document),
+            [
+                commented(
+                    &["# one", "# two", "# three", "# four"],
+                    "a.ex",
+                    (1, 1),
+                    "r"
+                ),
+                plain("a.ex", (2, 2), "r"),
+            ]
+        );
+    }
+
+    #[test]
+    fn comment_between_two_entries_of_a_path() {
+        let document = parse("a.ex\n:1 a1b2c3d4e5f6 r\n# about 2\n:2 a1b2c3d4e5f6 r\n");
+        assert_eq!(
+            unlined(&document),
+            [
+                plain("a.ex", (1, 1), "r"),
+                commented(&["# about 2"], "a.ex", (2, 2), "r"),
+            ]
+        );
+    }
+
+    #[test]
+    fn comment_that_looks_like_a_path_or_like_lines() {
+        let document = parse("a.ex\n# b.ex\n# :9 a1b2c3d4e5f6 r\n:1 a1b2c3d4e5f6 r\n");
+        assert_eq!(
+            unlined(&document),
+            [commented(
+                &["# b.ex", "# :9 a1b2c3d4e5f6 r"],
+                "a.ex",
+                (1, 1),
+                "r"
+            )]
+        );
+    }
+
+    #[test]
+    fn trailing_comments_after_a_group() {
+        let document = parse("a.ex\n:1 a1b2c3d4e5f6 r\n\n# end\n");
+        assert_eq!(unlined(&document), [plain("a.ex", (1, 1), "r")]);
+        assert_eq!(document.trailing_comments, ["# end"]);
+    }
+}
+
+mod errors_of_grouped_entries {
+    use super::*;
+
+    // The errors of a body, as `line: message`.
+    fn messages(body: &str) -> Vec<String> {
+        line_errors(body)
+            .iter()
+            .map(|error| format!("{}: {}", error.line, error.error))
+            .collect()
+    }
+
+    const MALFORMED: &str = "invalid range: expected `path:line` or `path:start-end`";
+
+    #[test]
+    fn path_at_the_end_of_the_file() {
+        assert_eq!(messages("a.ex\n"), ["4: missing range"]);
+        assert_eq!(messages("a.ex"), ["4: missing range"]);
+        assert_eq!(
+            messages("a.ex:1 a1b2c3d4e5f6 r\n\nb.ex\n\n# end\n\n"),
+            ["6: missing range"]
+        );
+    }
+
+    #[test]
+    fn path_followed_by_another_path() {
+        assert_eq!(
+            messages("a.ex\nb.ex\n:1 a1b2c3d4e5f6 r\n"),
+            ["4: missing range"]
+        );
+        assert_eq!(
+            messages("a.ex\n\n# why\nb.ex:1 a1b2c3d4e5f6 r\n"),
+            ["4: missing range"]
+        );
+        assert_eq!(
+            messages("a.ex\nb.ex :1 a1b2c3d4e5f6 r\n"),
+            ["4: missing range"]
+        );
+        assert_eq!(
+            messages("a.ex\na.ex\n:1 a1b2c3d4e5f6 r\n"),
+            ["4: missing range"]
+        );
+    }
+
+    #[test]
+    fn several_paths_in_a_row() {
+        assert_eq!(
+            messages("a.ex\nb.ex\nc.ex\n"),
+            ["4: missing range", "5: missing range", "6: missing range"]
+        );
+    }
+
+    #[test]
+    fn path_after_the_last_entry_of_its_own_group() {
+        assert_eq!(
+            messages("a.ex\n:1 a1b2c3d4e5f6 r\na.ex\n"),
+            ["6: missing range"]
+        );
+    }
+
+    #[test]
+    fn entries_before_any_path() {
+        assert_eq!(
+            messages(":1 a1b2c3d4e5f6 r\n# why\n:2 a1b2c3d4e5f6 r\na.ex\n:3 a1b2c3d4e5f6 r\n"),
+            ["4: missing path", "6: missing path"]
+        );
+    }
+
+    #[test]
+    fn hash_and_reason_are_never_on_another_line() {
+        assert_eq!(
+            messages("a.ex\n:1\na1b2c3d4e5f6 r\n"),
+            ["5: missing hash".to_string(), format!("6: {MALFORMED}")]
+        );
+        assert_eq!(
+            messages("a.ex\n:1 a1b2c3d4e5f6\nr\n"),
+            ["5: missing reason", "6: missing range"]
+        );
+        assert_eq!(
+            messages("a.ex\n:1 a1b2c3d4e5f6\n  some reason\n"),
+            ["5: missing reason".to_string(), format!("6: {MALFORMED}")]
+        );
+    }
+
+    #[test]
+    fn path_is_never_read_as_a_reason() {
+        assert_eq!(
+            messages("a.ex\n:1 a1b2c3d4e5f6\nb.ex\n:2 a1b2c3d4e5f6 r\n"),
+            ["5: missing reason"]
+        );
+        assert_eq!(
+            messages("a.ex\n:1 a1b2c3d4e5f6\nb.ex:2 a1b2c3d4e5f6 r\n"),
+            ["5: missing reason"]
+        );
+    }
+
+    #[test]
+    fn colon_and_lines_are_on_the_same_line() {
+        assert_eq!(
+            messages("a.ex:\n1 a1b2c3d4e5f6 r\n"),
+            [
+                "4: invalid range: invalid line number".to_string(),
+                format!("5: {MALFORMED}")
+            ]
+        );
+        assert_eq!(
+            messages("a.ex\n:\n:2 a1b2c3d4e5f6 r\n"),
+            ["5: invalid range: invalid line number"]
+        );
+    }
+
+    #[test]
+    fn fields_of_an_entry_below_its_path() {
+        assert_eq!(
+            messages(
+                "a.ex\n:0 a1b2c3d4e5f6 r\n:3-2 a1b2c3d4e5f6 r\n:x a1b2c3d4e5f6 r\n:1 xyz r\n:1\n:1 a1b2c3d4e5f6\n:9 a1b2c3d4e5f6 r\n"
+            ),
+            [
+                "5: invalid range: invalid line number",
+                "6: invalid range: the end is before the start",
+                "7: invalid range: invalid line number",
+                "8: invalid hash: \"xyz\"",
+                "9: missing hash",
+                "10: missing reason",
+            ]
+        );
+    }
+
+    #[test]
+    fn invalid_entry_gives_its_path_to_the_entries_below() {
+        for line in [
+            "a.ex:0 a1b2c3d4e5f6 r",
+            "a.ex:1 xyz r",
+            "a.ex:1",
+            "a.ex: a1b2c3d4e5f6 r",
+            "a.ex a1b2c3d4e5f6 r",
+            "a.ex # why",
+        ] {
+            assert_eq!(
+                error_lines(&format!("{line}\n:2 a1b2c3d4e5f6 r\n:3 xyz r\n")),
+                [4, 6],
+                "line {line:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn path_missing_its_quotes_is_an_error_of_every_entry_that_has_it() {
+        assert_eq!(
+            messages(
+                "a#b.ex\n:1 a1b2c3d4e5f6 r\n:2 a1b2c3d4e5f6 r\n\n:3 a1b2c3d4e5f6 r\nc.ex\n:4 a1b2c3d4e5f6 r\n"
+            ),
+            [
+                "4: path must be quoted: \"a#b.ex\"",
+                "6: path must be quoted: \"a#b.ex\"",
+                "8: path must be quoted: \"a#b.ex\"",
+            ]
+        );
+        assert_eq!(
+            messages("a#b.ex:1 a1b2c3d4e5f6 r\n:2 a1b2c3d4e5f6 r\n"),
+            [
+                "4: path must be quoted: \"a#b.ex\"",
+                "5: path must be quoted: \"a#b.ex\"",
+            ]
+        );
+    }
+
+    #[test]
+    fn badly_quoted_path_is_an_error_of_every_entry_that_has_it() {
+        for path in ["\"a.ex", "\"\"", "\"a\\e\"", "\"a\"b.ex"] {
+            assert_eq!(
+                messages(&format!(
+                    "{path}\n:1 a1b2c3d4e5f6 r\n:2 a1b2c3d4e5f6 r\nc.ex\n:3 a1b2c3d4e5f6 r\n"
+                )),
+                [format!("4: {MALFORMED}"), format!("6: {MALFORMED}")],
+                "path {path:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn entry_with_an_invalid_path_has_one_error() {
+        assert_eq!(
+            messages("a#b.ex\n:0 xyz\n:1 xyz\n"),
+            [
+                "4: path must be quoted: \"a#b.ex\"",
+                "6: path must be quoted: \"a#b.ex\"",
+            ]
+        );
+        assert_eq!(
+            messages("a#b.ex\nc.ex:1 a1b2c3d4e5f6 r\n"),
+            ["4: path must be quoted: \"a#b.ex\""]
+        );
+    }
+
+    #[test]
+    fn invalid_path_is_reported_before_invalid_lines() {
+        assert_eq!(
+            messages("a#b.ex:0 a1b2c3d4e5f6 r\n:0 a1b2c3d4e5f6 r\n"),
+            [
+                "4: path must be quoted: \"a#b.ex\"",
+                "5: path must be quoted: \"a#b.ex\"",
+            ]
+        );
+    }
+
+    #[test]
+    fn text_after_a_path_is_reported_before_its_missing_quotes() {
+        assert_eq!(
+            messages("a#b.ex # why\n:1 a1b2c3d4e5f6 r\n"),
+            [
+                format!("4: {MALFORMED}"),
+                "5: path must be quoted: \"a#b.ex\"".to_string(),
+            ]
+        );
+    }
+
+    #[test]
+    fn unquoted_path_with_a_colon_separated_from_its_lines() {
+        for path in ["a:b.ex", "a.ex:3", "C:/a.ex"] {
+            assert_eq!(
+                messages(&format!("{path} :5 a1b2c3d4e5f6 r\n:6 a1b2c3d4e5f6 r\n")),
+                [
+                    format!("4: path must be quoted: {path:?}"),
+                    format!("5: path must be quoted: {path:?}"),
+                ],
+                "path {path:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn second_colon_does_not_extend_the_path_above() {
+        for lines in [":3:4", "::4", ":3:", ":b.ex:4"] {
+            assert_eq!(
+                messages(&format!("a.ex\n{lines} a1b2c3d4e5f6 r\n")),
+                [format!("5: {MALFORMED}")],
+                "lines {lines:?}"
+            );
+        }
+        assert_eq!(
+            messages("a.ex :3:4 a1b2c3d4e5f6 r\n"),
+            [format!("4: {MALFORMED}")]
+        );
+    }
+
+    #[test]
+    fn errors_are_in_the_order_of_their_lines() {
+        assert_eq!(
+            messages(
+                ":1 a1b2c3d4e5f6 r\na.ex\n\n# why\nb.ex:1 xyz r\n:2\nc.ex\nnot an entry\nd.ex\n"
+            ),
+            [
+                "4: missing path".to_string(),
+                "5: missing range".to_string(),
+                "8: invalid hash: \"xyz\"".to_string(),
+                "9: missing hash".to_string(),
+                "10: missing range".to_string(),
+                format!("11: {MALFORMED}"),
+                "12: missing range".to_string(),
+            ]
+        );
+    }
+
+    #[test]
+    fn git_conflict_markers() {
+        assert_eq!(
+            messages(
+                "a.ex\n<<<<<<< HEAD\n:1 a1b2c3d4e5f6 ours\n=======\n:2 a1b2c3d4e5f6 theirs\n>>>>>>> branch\n"
+            ),
+            [
+                "4: missing range".to_string(),
+                format!("5: {MALFORMED}"),
+                format!("9: {MALFORMED}"),
+            ]
+        );
+    }
+
+    #[test]
+    fn line_numbers_in_a_version_1_file() {
+        match error(b"+++\nversion = 1\n# c\n+++\n\na.ex\n") {
+            DocumentError::InvalidLines(errors) => {
+                assert_eq!(errors.iter().map(|e| e.line).collect::<Vec<_>>(), [6])
+            }
+            err => panic!("expected invalid lines, got {err:?}"),
+        }
+    }
+}
+
 mod line_endings {
     use super::*;
 
     #[test]
     fn crlf_file() {
         let document = parse_text(
-            "+++\r\nversion = 1\r\n+++\r\n# why\r\na.ex:1 a1b2c3d4e5f6 Some reason\r\n\r\n# end\r\n",
+            "+++\r\nversion = 2\r\n+++\r\n# why\r\na.ex:1 a1b2c3d4e5f6 Some reason\r\n\r\n# end\r\n",
         );
-        assert_eq!(document.frontmatter.raw, "version = 1\n");
+        assert_eq!(document.frontmatter.raw, "version = 2\n");
         assert_eq!(
             unlined(&document),
             [commented(&["# why"], "a.ex", (1, 1), "Some reason")]
@@ -395,7 +930,7 @@ mod line_endings {
         let once = written(body);
         assert_eq!(
             once,
-            "+++\nversion = 1\n+++\n\n# one\r# still one\na.ex:1 a1b2c3d4e5f6 r\n"
+            "+++\nversion = 2\n+++\n\na.ex\n# one\r# still one\n:1         a1b2c3d4e5f6 r\n"
         );
         let reparsed = parse_text(&once);
         let original = parse(body);
@@ -447,15 +982,15 @@ mod errors {
     fn invalid_utf8() {
         assert!(matches!(error(b"\xff\xfe"), DocumentError::NotUtf8));
         assert!(matches!(
-            error(b"+++\nversion = 1\n+++\ncaf\xe9.ex:1 a1b2c3d4e5f6 r\n"),
+            error(b"+++\nversion = 2\n+++\ncaf\xe9.ex:1 a1b2c3d4e5f6 r\n"),
             DocumentError::NotUtf8
         ));
         assert!(matches!(
-            error(b"+++\nversion = 1\n# caf\xe9\n+++\n"),
+            error(b"+++\nversion = 2\n# caf\xe9\n+++\n"),
             DocumentError::NotUtf8
         ));
         assert!(matches!(
-            error(b"+++\nversion = 1\n+++\n# \xe6\x97\n"),
+            error(b"+++\nversion = 2\n+++\n# \xe6\x97\n"),
             DocumentError::NotUtf8
         ));
     }
@@ -483,7 +1018,7 @@ mod errors {
             DocumentError::Frontmatter(FrontmatterError::Missing)
         ));
         assert!(matches!(
-            error(b"+++\nversion = 1\na.ex:1 a1b2c3d4e5f6 r\n"),
+            error(b"+++\nversion = 2\na.ex:1 a1b2c3d4e5f6 r\n"),
             DocumentError::Frontmatter(FrontmatterError::Unclosed)
         ));
         assert!(matches!(
@@ -491,16 +1026,16 @@ mod errors {
             DocumentError::Frontmatter(FrontmatterError::MissingVersion)
         ));
         assert!(matches!(
-            error(b"+++\nversion = 2\n+++\n"),
-            DocumentError::Frontmatter(FrontmatterError::UnsupportedVersion(2))
+            error(b"+++\nversion = 3\n+++\n"),
+            DocumentError::Frontmatter(FrontmatterError::UnsupportedVersion(3))
         ));
     }
 
     #[test]
     fn frontmatter_error_is_reported_before_invalid_lines() {
         assert!(matches!(
-            error(b"+++\nversion = 2\n+++\nnot an entry\n"),
-            DocumentError::Frontmatter(FrontmatterError::UnsupportedVersion(2))
+            error(b"+++\nversion = 3\n+++\nnot an entry\n"),
+            DocumentError::Frontmatter(FrontmatterError::UnsupportedVersion(3))
         ));
     }
 
@@ -525,7 +1060,7 @@ mod errors {
     #[test]
     fn line_numbers_count_the_lines_of_a_longer_frontmatter() {
         let text =
-            "+++\n# c\n\nversion = 1\nnote = '''\n+++\n'''\n+++\na.ex:1 a1b2c3d4e5f6 r\noops\n";
+            "+++\n# c\n\nversion = 2\nnote = '''\n+++\n'''\n+++\na.ex:1 a1b2c3d4e5f6 r\noops\n";
         match error(text.as_bytes()) {
             DocumentError::InvalidLines(errors) => {
                 assert_eq!(errors.iter().map(|e| e.line).collect::<Vec<_>>(), [10])
@@ -536,7 +1071,7 @@ mod errors {
 
     #[test]
     fn line_numbers_in_a_crlf_file() {
-        let text = "+++\r\nversion = 1\r\n+++\r\n\r\na.ex:1 a1b2c3d4e5f6 r\r\noops\r\n";
+        let text = "+++\r\nversion = 2\r\n+++\r\n\r\na.ex:1 a1b2c3d4e5f6 r\r\noops\r\n";
         match error(text.as_bytes()) {
             DocumentError::InvalidLines(errors) => {
                 assert_eq!(errors.iter().map(|e| e.line).collect::<Vec<_>>(), [6])
@@ -547,7 +1082,7 @@ mod errors {
 
     #[test]
     fn line_numbers_with_a_bom() {
-        match error("\u{feff}+++\nversion = 1\n+++\noops\n".as_bytes()) {
+        match error("\u{feff}+++\nversion = 2\n+++\noops\n".as_bytes()) {
             DocumentError::InvalidLines(errors) => {
                 assert_eq!(errors.iter().map(|e| e.line).collect::<Vec<_>>(), [4])
             }
@@ -599,17 +1134,17 @@ mod writing {
     fn blank_line_after_the_frontmatter() {
         assert_eq!(
             written("a.ex:1 a1b2c3d4e5f6 r\n"),
-            "+++\nversion = 1\n+++\n\na.ex:1 a1b2c3d4e5f6 r\n"
+            "+++\nversion = 2\n+++\n\na.ex\n:1         a1b2c3d4e5f6 r\n"
         );
     }
 
     #[test]
-    fn entries_follow_each_other_without_blank_lines() {
+    fn blank_line_before_each_path() {
         assert_eq!(
             written_body(
                 "a.ex:1 a1b2c3d4e5f6 r\n\n\nb.ex:1 a1b2c3d4e5f6 r\n\nc.ex:1 a1b2c3d4e5f6 r\n"
             ),
-            "\na.ex:1 a1b2c3d4e5f6 r\nb.ex:1 a1b2c3d4e5f6 r\nc.ex:1 a1b2c3d4e5f6 r\n"
+            "\na.ex\n:1         a1b2c3d4e5f6 r\n\nb.ex\n:1         a1b2c3d4e5f6 r\n\nc.ex\n:1         a1b2c3d4e5f6 r\n"
         );
     }
 
@@ -617,11 +1152,11 @@ mod writing {
     fn final_newline_is_added() {
         assert_eq!(
             written_body("a.ex:1 a1b2c3d4e5f6 r"),
-            "\na.ex:1 a1b2c3d4e5f6 r\n"
+            "\na.ex\n:1         a1b2c3d4e5f6 r\n"
         );
         assert_eq!(
             written_body("a.ex:1 a1b2c3d4e5f6 r\n# end"),
-            "\na.ex:1 a1b2c3d4e5f6 r\n\n# end\n"
+            "\na.ex\n:1         a1b2c3d4e5f6 r\n\n# end\n"
         );
     }
 
@@ -629,7 +1164,7 @@ mod writing {
     fn single_blank_line_before_the_comments_of_the_first_entry() {
         assert_eq!(
             written_body("# why\na.ex:1 a1b2c3d4e5f6 r\n"),
-            "\n# why\na.ex:1 a1b2c3d4e5f6 r\n"
+            "\na.ex\n# why\n:1         a1b2c3d4e5f6 r\n"
         );
     }
 
@@ -639,7 +1174,7 @@ mod writing {
             written_body(
                 "a.ex:1 a1b2c3d4e5f6 r\n# one\n# two\nb.ex:1 a1b2c3d4e5f6 r\nc.ex:1 a1b2c3d4e5f6 r\n"
             ),
-            "\na.ex:1 a1b2c3d4e5f6 r\n\n# one\n# two\nb.ex:1 a1b2c3d4e5f6 r\nc.ex:1 a1b2c3d4e5f6 r\n"
+            "\na.ex\n:1         a1b2c3d4e5f6 r\n\nb.ex\n# one\n# two\n:1         a1b2c3d4e5f6 r\n\nc.ex\n:1         a1b2c3d4e5f6 r\n"
         );
     }
 
@@ -647,7 +1182,7 @@ mod writing {
     fn blank_lines_inside_comments_are_not_written() {
         assert_eq!(
             written_body("# header\n\n# one\n\n# two\n\na.ex:1 a1b2c3d4e5f6 r\n"),
-            "\n# header\n# one\n# two\na.ex:1 a1b2c3d4e5f6 r\n"
+            "\na.ex\n# header\n# one\n# two\n:1         a1b2c3d4e5f6 r\n"
         );
     }
 
@@ -655,7 +1190,7 @@ mod writing {
     fn blank_line_before_trailing_comments() {
         assert_eq!(
             written_body("a.ex:1 a1b2c3d4e5f6 r\n# end\n\n# of file\n"),
-            "\na.ex:1 a1b2c3d4e5f6 r\n\n# end\n# of file\n"
+            "\na.ex\n:1         a1b2c3d4e5f6 r\n\n# end\n# of file\n"
         );
     }
 
@@ -669,7 +1204,7 @@ mod writing {
     fn comments_are_written_as_kept() {
         assert_eq!(
             written_body("   # why  \t\na.ex:1 a1b2c3d4e5f6 r\n"),
-            "\n# why  \t\na.ex:1 a1b2c3d4e5f6 r\n"
+            "\na.ex\n# why  \t\n:1         a1b2c3d4e5f6 r\n"
         );
     }
 
@@ -679,26 +1214,26 @@ mod writing {
             written_body(
                 " \t\"a.ex\":+03-0004 \t a1b2c3d4e5f6 \t some   reason \t \n\"my file.ex\":7-7   a1b2c3d4e5f6 r\n"
             ),
-            "\na.ex:3-4 a1b2c3d4e5f6 some   reason\n\"my file.ex\":7 a1b2c3d4e5f6 r\n"
+            "\na.ex\n:3-4       a1b2c3d4e5f6 some   reason\n\n\"my file.ex\"\n:7         a1b2c3d4e5f6 r\n"
         );
     }
 
     #[test]
     fn frontmatter_is_written_as_read() {
-        let text = "+++\n# c\n\nversion   =   1\nfoo = '''\n+++\n'''\n+++\na.ex:1 a1b2c3d4e5f6 r\n";
+        let text = "+++\n# c\n\nversion   =   2\nfoo = '''\n+++\n'''\n+++\na.ex:1 a1b2c3d4e5f6 r\n";
         assert_eq!(
             format_document(&parse_text(text)),
-            "+++\n# c\n\nversion   =   1\nfoo = '''\n+++\n'''\n+++\n\na.ex:1 a1b2c3d4e5f6 r\n"
+            "+++\n# c\n\nversion   =   2\nfoo = '''\n+++\n'''\n+++\n\na.ex\n:1         a1b2c3d4e5f6 r\n"
         );
     }
 
     #[test]
     fn crlf_and_bom_are_not_written() {
         let text =
-            "\u{feff}+++\r\nversion = 1\r\n+++\r\n# why\r\na.ex:1 a1b2c3d4e5f6 r\r\n\r\n# end\r\n";
+            "\u{feff}+++\r\nversion = 2\r\n+++\r\n# why\r\na.ex:1 a1b2c3d4e5f6 r\r\n\r\n# end\r\n";
         assert_eq!(
             format_document(&parse_text(text)),
-            "+++\nversion = 1\n+++\n\n# why\na.ex:1 a1b2c3d4e5f6 r\n\n# end\n"
+            "+++\nversion = 2\n+++\n\na.ex\n# why\n:1         a1b2c3d4e5f6 r\n\n# end\n"
         );
     }
 
@@ -706,7 +1241,7 @@ mod writing {
     fn duplicate_entries_are_all_written() {
         assert_eq!(
             written_body("a.ex:1 a1b2c3d4e5f6 r\na.ex:1 a1b2c3d4e5f6 r\n"),
-            "\na.ex:1 a1b2c3d4e5f6 r\na.ex:1 a1b2c3d4e5f6 r\n"
+            "\na.ex\n:1         a1b2c3d4e5f6 r\n:1         a1b2c3d4e5f6 r\n"
         );
     }
 
@@ -720,7 +1255,7 @@ mod writing {
         document.trailing_comments.push("# end".to_string());
         assert_eq!(
             format_document(&document),
-            "+++\nversion = 1\n+++\n\n# why\na.ex:1 a1b2c3d4e5f6 first\nb.ex:2-3 a1b2c3d4e5f6 second\n\n# end\n"
+            "+++\nversion = 2\n+++\n\na.ex\n# why\n:1         a1b2c3d4e5f6 first\n\nb.ex\n:2-3       a1b2c3d4e5f6 second\n\n# end\n"
         );
     }
 
@@ -733,15 +1268,86 @@ mod writing {
     }
 }
 
+mod writing_groups {
+    use super::*;
+
+    #[test]
+    fn entries_of_a_path_follow_each_other() {
+        assert_eq!(
+            written_body(
+                "b.ex:7 a1b2c3d4e5f6 r\na.ex:10-14 a1b2c3d4e5f6 second\n\n\na.ex:3 a1b2c3d4e5f6 first\na.ex:12345-12399 a1b2c3d4e5f6 third\n"
+            ),
+            "\na.ex\n:3         a1b2c3d4e5f6 first\n:10-14     a1b2c3d4e5f6 second\n:12345-12399 a1b2c3d4e5f6 third\n\nb.ex\n:7         a1b2c3d4e5f6 r\n"
+        );
+    }
+
+    #[test]
+    fn groups_of_the_same_path_are_merged() {
+        assert_eq!(
+            written_body(
+                "a.ex\n:9 a1b2c3d4e5f6 r\n\nb.ex\n:1 a1b2c3d4e5f6 r\n\na.ex\n:2 a1b2c3d4e5f6 r\n\n\"a.ex\":5 a1b2c3d4e5f6 r\n"
+            ),
+            "\na.ex\n:2         a1b2c3d4e5f6 r\n:5         a1b2c3d4e5f6 r\n:9         a1b2c3d4e5f6 r\n\nb.ex\n:1         a1b2c3d4e5f6 r\n"
+        );
+    }
+
+    #[test]
+    fn spellings_of_a_path_are_separate_groups() {
+        assert_eq!(
+            written_body("a.ex:1 a1b2c3d4e5f6 r\n./a.ex:2 a1b2c3d4e5f6 r\na.ex:3 a1b2c3d4e5f6 r\n"),
+            "\n./a.ex\n:2         a1b2c3d4e5f6 r\n\na.ex\n:1         a1b2c3d4e5f6 r\n:3         a1b2c3d4e5f6 r\n"
+        );
+    }
+
+    #[test]
+    fn comments_inside_a_group() {
+        assert_eq!(
+            written_body(
+                "# about 1\na.ex\n:1 a1b2c3d4e5f6 r\n# about 2\n# again\n:2 a1b2c3d4e5f6 r\n:3 a1b2c3d4e5f6 r\n# about b\nb.ex:1 a1b2c3d4e5f6 r\n# end\n"
+            ),
+            "\na.ex\n# about 1\n:1         a1b2c3d4e5f6 r\n\n# about 2\n# again\n:2         a1b2c3d4e5f6 r\n:3         a1b2c3d4e5f6 r\n\nb.ex\n# about b\n:1         a1b2c3d4e5f6 r\n\n# end\n"
+        );
+    }
+
+    #[test]
+    fn comment_stays_with_its_entry_when_another_sorts_before_it() {
+        assert_eq!(
+            written_body("a.ex\n# about 9\n:9 a1b2c3d4e5f6 r\n:2 a1b2c3d4e5f6 r\n"),
+            "\na.ex\n:2         a1b2c3d4e5f6 r\n\n# about 9\n:9         a1b2c3d4e5f6 r\n"
+        );
+    }
+
+    #[test]
+    fn version_1_file_is_written_in_version_2() {
+        assert_eq!(
+            format_document(&parse_text(
+                "+++\n# c\nversion = 1 # format\nformat = \"lcov\"\n+++\n\n# why\nb.ex:1 a1b2c3d4e5f6 r\na.ex:2 a1b2c3d4e5f6 r\na.ex:1 a1b2c3d4e5f6 r\n"
+            )),
+            "+++\n# c\nversion = 2 # format\nformat = \"lcov\"\n+++\n\na.ex\n:1         a1b2c3d4e5f6 r\n:2         a1b2c3d4e5f6 r\n\nb.ex\n# why\n:1         a1b2c3d4e5f6 r\n"
+        );
+        assert_eq!(
+            format_document(&parse_text("+++\nversion = 1\n+++\n")),
+            "+++\nversion = 2\n+++\n"
+        );
+    }
+}
+
 mod sorting {
     use super::*;
 
+    // The ranges of the written entries, each with the path written above it.
     fn written_refs(body: &str) -> Vec<String> {
-        written_body(body)
-            .lines()
-            .filter(|line| !line.is_empty() && !line.starts_with('#'))
-            .map(|line| line.split(' ').next().unwrap().to_string())
-            .collect()
+        let mut path = "";
+        let mut refs = Vec::new();
+        let text = written_body(body);
+        for line in text.lines() {
+            if line.starts_with(':') {
+                refs.push(format!("{path}{}", line.split(' ').next().unwrap()));
+            } else if !line.is_empty() && !line.starts_with('#') {
+                path = line;
+            }
+        }
+        refs
     }
 
     fn body_of(refs: &[&str]) -> String {
@@ -834,7 +1440,7 @@ mod sorting {
             written_body(
                 "b.ex:1 a1b2c3d4e5f6 r\n\"a b.ex\":1 a1b2c3d4e5f6 r\na.ex:1 a1b2c3d4e5f6 r\n\"a#b.ex\":1 a1b2c3d4e5f6 r\n"
             ),
-            "\n\"a b.ex\":1 a1b2c3d4e5f6 r\n\"a#b.ex\":1 a1b2c3d4e5f6 r\na.ex:1 a1b2c3d4e5f6 r\nb.ex:1 a1b2c3d4e5f6 r\n"
+            "\n\"a b.ex\"\n:1         a1b2c3d4e5f6 r\n\n\"a#b.ex\"\n:1         a1b2c3d4e5f6 r\n\na.ex\n:1         a1b2c3d4e5f6 r\n\nb.ex\n:1         a1b2c3d4e5f6 r\n"
         );
     }
 
@@ -844,7 +1450,7 @@ mod sorting {
             written_body(
                 "\"a\\\\b\":1 a1b2c3d4e5f6 r\n\"a\\tb\":1 a1b2c3d4e5f6 r\n\"a b\":1 a1b2c3d4e5f6 r\n"
             ),
-            "\n\"a\\tb\":1 a1b2c3d4e5f6 r\n\"a b\":1 a1b2c3d4e5f6 r\n\"a\\\\b\":1 a1b2c3d4e5f6 r\n"
+            "\n\"a\\tb\"\n:1         a1b2c3d4e5f6 r\n\n\"a b\"\n:1         a1b2c3d4e5f6 r\n\n\"a\\\\b\"\n:1         a1b2c3d4e5f6 r\n"
         );
     }
 
@@ -854,7 +1460,7 @@ mod sorting {
             written_body(
                 "a.ex:1 ffffffffffff zzz\nb.ex:1 a1b2c3d4e5f6 r\na.ex:1 000000000000 aaa\na.ex:1 888888888888 mmm\n"
             ),
-            "\na.ex:1 ffffffffffff zzz\na.ex:1 000000000000 aaa\na.ex:1 888888888888 mmm\nb.ex:1 a1b2c3d4e5f6 r\n"
+            "\na.ex\n:1         ffffffffffff zzz\n:1         000000000000 aaa\n:1         888888888888 mmm\n\nb.ex\n:1         a1b2c3d4e5f6 r\n"
         );
     }
 
@@ -864,7 +1470,7 @@ mod sorting {
             written_body(
                 "# about c\n# more about c\nc.ex:1 a1b2c3d4e5f6 r\nb.ex:1 a1b2c3d4e5f6 r\n# about a\na.ex:1 a1b2c3d4e5f6 r\n# end\n"
             ),
-            "\n# about a\na.ex:1 a1b2c3d4e5f6 r\nb.ex:1 a1b2c3d4e5f6 r\n\n# about c\n# more about c\nc.ex:1 a1b2c3d4e5f6 r\n\n# end\n"
+            "\na.ex\n# about a\n:1         a1b2c3d4e5f6 r\n\nb.ex\n:1         a1b2c3d4e5f6 r\n\nc.ex\n# about c\n# more about c\n:1         a1b2c3d4e5f6 r\n\n# end\n"
         );
     }
 
@@ -872,7 +1478,7 @@ mod sorting {
     fn trailing_comments_stay_at_the_end() {
         assert_eq!(
             written_body("b.ex:1 a1b2c3d4e5f6 r\na.ex:1 a1b2c3d4e5f6 r\n# end\n"),
-            "\na.ex:1 a1b2c3d4e5f6 r\nb.ex:1 a1b2c3d4e5f6 r\n\n# end\n"
+            "\na.ex\n:1         a1b2c3d4e5f6 r\n\nb.ex\n:1         a1b2c3d4e5f6 r\n\n# end\n"
         );
     }
 
@@ -903,6 +1509,8 @@ mod round_trip {
         "b.ex:1 a1b2c3d4e5f6 r\na.ex:9 a1b2c3d4e5f6 r\na.ex:10 a1b2c3d4e5f6 r\n",
         "# c\n\n# d\nz.ex:1-9 a1b2c3d4e5f6 some   reason\n\"my file.ex\":3 a1b2c3d4e5f6 See #12\n# end  \n",
         "  \"a.ex\":+1   a1b2c3d4e5f6\tr  \r\n\r\n#x\r\na.ex:1 a1b2c3d4e5f6 dup\r\n",
+        "# one\nb.ex\n# two\n:7 a1b2c3d4e5f6 r\n# three\n:2-3 a1b2c3d4e5f6 r\n\"b c.ex\" :1 a1b2c3d4e5f6 r\n:12345-12399 a1b2c3d4e5f6 r\nb.ex:1 a1b2c3d4e5f6 r\n# end\n",
+        "./a.ex\n:1 a1b2c3d4e5f6 r\na.ex\n:1 a1b2c3d4e5f6 r\n+++\n:1 a1b2c3d4e5f6 r\n",
     ];
 
     #[test]
@@ -941,7 +1549,7 @@ mod round_trip {
 
     #[test]
     fn normalized_file_is_written_unchanged() {
-        let text = "+++\nversion = 1\nformat = \"lcov\"\n+++\n\n# why\na.ex:1 a1b2c3d4e5f6 r\na.ex:2-3 a1b2c3d4e5f6 r\n\n# about b\nb.ex:1 a1b2c3d4e5f6 r\n\n# end\n";
+        let text = "+++\nversion = 2\nformat = \"lcov\"\n+++\n\na.ex\n# why\n:1         a1b2c3d4e5f6 r\n:2-3       a1b2c3d4e5f6 r\n\n# about 7\n:7         a1b2c3d4e5f6 r\n\nb.ex\n# about b\n:1         a1b2c3d4e5f6 r\n\n# end\n";
         assert_eq!(format_document(&parse_text(text)), text);
     }
 }
@@ -983,7 +1591,7 @@ mod entry_lines {
     #[test]
     fn lines_of_a_longer_frontmatter_are_counted() {
         let document = parse_text(
-            "+++\nversion = 1\nformat = \"lcov\"\n# note\n\nreport = \"lcov.info\"\n+++\na.ex:1 a1b2c3d4e5f6 r\n",
+            "+++\nversion = 2\nformat = \"lcov\"\n# note\n\nreport = \"lcov.info\"\n+++\na.ex:1 a1b2c3d4e5f6 r\n",
         );
         assert_eq!(document.entries[0].line, Some(8));
     }
@@ -991,7 +1599,7 @@ mod entry_lines {
     #[test]
     fn crlf_lines_are_counted_once() {
         let document = parse_text(
-            "+++\r\nversion = 1\r\n+++\r\n\r\na.ex:1 a1b2c3d4e5f6 r\r\nb.ex:1 a1b2c3d4e5f6 r\r\n",
+            "+++\r\nversion = 2\r\n+++\r\n\r\na.ex:1 a1b2c3d4e5f6 r\r\nb.ex:1 a1b2c3d4e5f6 r\r\n",
         );
         assert_eq!(
             document.entries.iter().map(|e| e.line).collect::<Vec<_>>(),
@@ -1001,7 +1609,7 @@ mod entry_lines {
 
     #[test]
     fn leading_bom_does_not_shift_the_lines() {
-        let document = parse_text("\u{feff}+++\nversion = 1\n+++\na.ex:1 a1b2c3d4e5f6 r\n");
+        let document = parse_text("\u{feff}+++\nversion = 2\n+++\na.ex:1 a1b2c3d4e5f6 r\n");
         assert_eq!(document.entries[0].line, Some(4));
     }
 
@@ -1027,7 +1635,7 @@ mod entry_lines {
         let written = format_document(&document);
         assert_eq!(
             written,
-            "+++\nversion = 1\n+++\n\na.ex:1 a1b2c3d4e5f6 r\nb.ex:1 a1b2c3d4e5f6 r\n"
+            "+++\nversion = 2\n+++\n\na.ex\n:1         a1b2c3d4e5f6 r\n\nb.ex\n:1         a1b2c3d4e5f6 r\n"
         );
     }
 }

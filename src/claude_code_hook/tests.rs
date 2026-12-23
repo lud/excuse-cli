@@ -543,7 +543,7 @@ mod check_command {
 
     fn excuse_file(command: &str, entries: &str) -> String {
         format!(
-            "+++\nversion = 1\nformat = \"lcov\"\nreport = \"cover/lcov.info\"\ncoverage_command = \"{command}\"\n+++\n{entries}"
+            "+++\nversion = 2\nformat = \"lcov\"\nreport = \"cover/lcov.info\"\ncoverage_command = \"{command}\"\n+++\n{entries}"
         )
     }
 
@@ -2483,7 +2483,7 @@ mod check_command {
         const NOT_A_REPOSITORY: &str = "error: not in a git repository: excuse hooks check nothing outside one\n\nhow to fix it:\n  excuse explain not_a_git_repository";
         const NO_COMMAND: &str = "error: the excuse file does not configure a coverage command, add coverage_command to its frontmatter\n\nhow to fix it:\n  excuse explain coverage_command_not_configured";
         const WITHOUT_COMMAND: &str =
-            "+++\nversion = 1\nformat = \"lcov\"\nreport = \"cover/lcov.info\"\n+++\n";
+            "+++\nversion = 2\nformat = \"lcov\"\nreport = \"cover/lcov.info\"\n+++\n";
 
         fn options(project: &Project) -> VerifyOptions {
             VerifyOptions {

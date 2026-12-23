@@ -1,6 +1,10 @@
 use thiserror::Error;
 
-use crate::excuse_entry::{Entry, EntryError, Line, format_entry, parse_line};
+use crate::excuse_entry::{
+    AfterPath, Entry, EntryError, Line, check_path, format_entry, malformed, parse_entry,
+    split_line,
+};
+use crate::excuse_formatter::quote_path;
 use crate::excuse_frontmatter::{
     Frontmatter, FrontmatterError, format_frontmatter, parse_frontmatter,
 };
@@ -36,6 +40,24 @@ pub enum DocumentError {
     InvalidLines(Vec<LineError>),
 }
 
+// The path written last, shared by the entries below it.
+struct SharedPath<'a> {
+    raw: &'a str,
+    line: u32,
+    // Written alone on its line: the next colon belongs to the same entry.
+    awaits_lines: bool,
+}
+
+impl SharedPath<'_> {
+    // An invalid path awaiting its lines has its error already.
+    fn missing_range(&self) -> Option<LineError> {
+        (self.awaits_lines && check_path(self.raw).is_ok()).then_some(LineError {
+            line: self.line,
+            error: EntryError::MissingRange,
+        })
+    }
+}
+
 pub(crate) fn parse_document(bytes: &[u8]) -> Result<Document, DocumentError> {
     let text = std::str::from_utf8(bytes).map_err(|_| DocumentError::NotUtf8)?;
     let (frontmatter, body) = parse_frontmatter(text).map_err(DocumentError::Frontmatter)?;
@@ -44,13 +66,50 @@ pub(crate) fn parse_document(bytes: &[u8]) -> Result<Document, DocumentError> {
     let mut comments = Vec::new();
     let mut errors = Vec::new();
     let mut line_no = frontmatter.line_count;
+    let mut shared: Option<SharedPath> = None;
 
     for line in body.split_inclusive('\n') {
         line_no += 1;
-        match parse_line(strip_line_ending(line)) {
-            Ok(Line::Blank) => {}
-            Ok(Line::Comment(comment)) => comments.push(comment),
-            Ok(Line::Entry(entry)) => entries.push(CommentedEntry {
+        let line = strip_line_ending(line);
+        let parsed = match split_line(line) {
+            Line::Blank => continue,
+            Line::Comment(comment) => {
+                comments.push(comment.to_string());
+                continue;
+            }
+            Line::Lines(after_colon) => match &mut shared {
+                None => Err(EntryError::MissingPath),
+                Some(path) => {
+                    let same_entry = std::mem::replace(&mut path.awaits_lines, false);
+                    match check_path(path.raw) {
+                        Ok(()) => parse_entry(path.raw, after_colon),
+                        Err(_) if same_entry => continue,
+                        Err(error) => Err(error),
+                    }
+                }
+            },
+            Line::Path { path, after } => {
+                errors.extend(shared.as_ref().and_then(SharedPath::missing_range));
+                shared = Some(SharedPath {
+                    raw: path,
+                    line: line_no,
+                    awaits_lines: matches!(after, AfterPath::Nothing),
+                });
+                match after {
+                    AfterPath::Nothing => match check_path(path) {
+                        Ok(()) => continue,
+                        Err(error) => Err(error),
+                    },
+                    AfterPath::Lines(after_colon) => {
+                        check_path(path).and_then(|()| parse_entry(path, after_colon))
+                    }
+                    AfterPath::Other => Err(malformed(line)),
+                }
+            }
+        };
+
+        match parsed {
+            Ok(entry) => entries.push(CommentedEntry {
                 line: Some(line_no),
                 comments: std::mem::take(&mut comments),
                 entry,
@@ -61,6 +120,7 @@ pub(crate) fn parse_document(bytes: &[u8]) -> Result<Document, DocumentError> {
             }),
         }
     }
+    errors.extend(shared.as_ref().and_then(SharedPath::missing_range));
 
     if !errors.is_empty() {
         return Err(DocumentError::InvalidLines(errors));
@@ -88,20 +148,26 @@ pub(crate) fn format_document(document: &Document) -> String {
         return out;
     }
 
-    let mut after_frontmatter = true;
+    let mut path = None;
     for commented in sorted {
-        push_comments(&mut out, &commented.comments, after_frontmatter);
+        let new_path = path != Some(commented.entry.path());
+        if new_path {
+            path = Some(commented.entry.path());
+            out.push('\n');
+            out.push_str(&quote_path(commented.entry.path()));
+            out.push('\n');
+        }
+        push_comments(&mut out, &commented.comments, !new_path);
         out.push_str(&format_entry(&commented.entry));
         out.push('\n');
-        after_frontmatter = false;
     }
-    push_comments(&mut out, &document.trailing_comments, after_frontmatter);
+    push_comments(&mut out, &document.trailing_comments, true);
 
     out
 }
 
-fn push_comments(out: &mut String, comments: &[String], after_frontmatter: bool) {
-    if after_frontmatter || !comments.is_empty() {
+fn push_comments(out: &mut String, comments: &[String], blank_line_before: bool) {
+    if blank_line_before && !comments.is_empty() {
         out.push('\n');
     }
     for comment in comments {
