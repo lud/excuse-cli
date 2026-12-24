@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.6.0] - 2026-12-24
+
+### 🚀 Features
+
+- *(document)* Group excuse entries by path
+
 ## [0.4.0] - 2026-12-17
 
 ### 🚀 Features
