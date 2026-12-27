@@ -2,6 +2,16 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.7.0] - 2026-12-27
+
+### 🚀 Features
+
+- *(relocate)* Follow moved code with git and add the move command
+
+### ⚙️ Miscellaneous Tasks
+
+- Remove the spec-test-review skill and the implement-tests agent
+
 ## [0.6.0] - 2026-12-24
 
 ### 🚀 Features
