@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.7.1] - 2026-12-27
+
+### ⚙️ Miscellaneous Tasks
+
+- *(release)* Publish the Linux binaries without waiting for macOS
+
 ## [0.7.0] - 2026-12-27
 
 ### 🚀 Features
