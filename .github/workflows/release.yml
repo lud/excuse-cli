@@ -58,7 +58,7 @@ jobs:
           path: dist/
 
   release:
-    needs: [linux, macos]
+    needs: linux
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -70,8 +70,8 @@ jobs:
           tool: git-cliff
       - uses: actions/download-artifact@v8
         with:
+          name: linux
           path: dist/
-          merge-multiple: true
       - run: git cliff --latest --strip all > notes.md
       - env:
           GH_TOKEN: ${{ github.token }}
@@ -79,3 +79,16 @@ jobs:
           gh release create "$GITHUB_REF_NAME" dist/*
           --title "$GITHUB_REF_NAME"
           --notes-file notes.md
+
+  release-macos:
+    needs: [macos, release]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: macos
+          path: dist/
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh release upload "$GITHUB_REF_NAME" dist/*
