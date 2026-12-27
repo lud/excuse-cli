@@ -1,7 +1,7 @@
 use super::*;
 use crate::excuse_hasher;
 use crate::paths::DiscoveryError;
-use crate::test_support::{Locked, TestDir};
+use crate::test_support::{Locked, TestDir, committed_repo, git};
 use std::fs;
 use std::os::unix::fs::symlink;
 
@@ -33,6 +33,7 @@ fn options(cwd: &str) -> RelocateOptions {
     RelocateOptions {
         cwd: cwd.to_string(),
         exfile: None,
+        git_baseline: None,
     }
 }
 
@@ -1094,6 +1095,616 @@ mod conflicts {
                 entry(6, "lib/a.ex", (1, 2), &ab, "moves"),
                 at("lib/a.ex", (3, 4)),
                 vec![other(7, "lib/a.ex:4")]
+            )]
+        );
+    }
+}
+
+// A project committed with its excuse file and `lib/a.ex`, every entry sound.
+fn committed(body: &str, source: &str) -> TestDir {
+    let tmp = TestDir::new();
+    let excuses = format!("{FRONTMATTER}{body}");
+    committed_repo(
+        &tmp,
+        "proj",
+        &[("test-excuses.txt", &excuses), ("lib/a.ex", source)],
+    );
+    let response = run_in(&tmp);
+    assert_eq!(
+        (response.moved, response.unresolved),
+        (vec![], vec![]),
+        "the entries committed are up to date"
+    );
+    tmp
+}
+
+fn since(tmp: &TestDir, baseline: &str) -> RelocateOptions {
+    RelocateOptions {
+        git_baseline: Some(baseline.to_string()),
+        ..options(&tmp.path("proj"))
+    }
+}
+
+mod code_at_several_places_followed_from_a_commit {
+    use super::*;
+
+    #[test]
+    fn lines_inserted_above_so_that_the_other_copy_is_the_closest() {
+        let a = h("a");
+        let tmp = committed(&format!("lib/a.ex:5 {a} r\n"), "a\nx\ny\nz\na\n");
+        tmp.file("proj/lib/a.ex", "new1\nnew2\nnew3\na\nx\ny\nz\na\n");
+        assert_eq!(
+            run_in(&tmp),
+            RelocateResponse {
+                status: Status::Ok,
+                excuse_file: "test-excuses.txt".to_string(),
+                moved: vec![moved(entry(6, "lib/a.ex", (8, 8), &a, "r"), "lib/a.ex:5")],
+                unresolved: vec![],
+                max_entry_problems_shown: 5,
+            }
+        );
+        assert_eq!(
+            excuses(&tmp),
+            format!("{FRONTMATTER}\nlib/a.ex\n:8         {a} r\n")
+        );
+    }
+
+    #[test]
+    fn lines_inserted_removed_and_changed_around_the_entry() {
+        let ab = h("a\nb");
+        let tmp = committed(
+            &format!("lib/a.ex:7-8 {ab} r\n"),
+            "one\ntwo\na\nb\nthree\nfour\na\nb\nfive\nsix\na\nb\n",
+        );
+        tmp.file(
+            "proj/lib/a.ex",
+            "new1\nnew2\nnew3\none\nTWO\na\nb\nfour\na\nb\nFIVE\nnew4\nsix\na\nb\n",
+        );
+        let response = run_in(&tmp);
+        assert_eq!(response.unresolved, vec![]);
+        assert_eq!(
+            response.moved,
+            vec![moved(
+                entry(6, "lib/a.ex", (9, 10), &ab, "r"),
+                "lib/a.ex:7-8"
+            )]
+        );
+    }
+
+    #[test]
+    fn its_own_copy_is_the_last_of_seven() {
+        let a = h("a");
+        let source = "a\nx1\na\nx2\na\nx3\na\nx4\na\nx5\na\nx6\na\n";
+        let tmp = committed(&format!("lib/a.ex:13 {a} r\n"), source);
+        tmp.file("proj/lib/a.ex", format!("new\n{source}"));
+        let response = run_in(&tmp);
+        assert_eq!(response.unresolved, vec![]);
+        assert_eq!(
+            response.moved,
+            vec![moved(
+                entry(6, "lib/a.ex", (14, 14), &a, "r"),
+                "lib/a.ex:13"
+            )]
+        );
+    }
+
+    #[test]
+    fn lines_removed_so_that_the_old_range_is_past_the_end_of_the_file() {
+        let a = h("a");
+        let tmp = committed(&format!("lib/a.ex:6 {a} r\n"), "x\ny\nz\na\nw\na\n");
+        tmp.file("proj/lib/a.ex", "a\nw\na\n");
+        let response = run_in(&tmp);
+        assert_eq!(response.unresolved, vec![]);
+        assert_eq!(
+            response.moved,
+            vec![moved(entry(6, "lib/a.ex", (3, 3), &a, "r"), "lib/a.ex:6")]
+        );
+    }
+
+    #[test]
+    fn only_trailing_whitespace_or_line_endings_changed_on_its_lines() {
+        let ab = h("a\nb");
+        let tmp = committed(&format!("lib/a.ex:5-6 {ab} r\n"), "x\na\nb\ny\na\nb\nz\n");
+        tmp.file("proj/lib/a.ex", "new\nx\na\nb\ny\na  \nb\r\nz\n");
+        let response = run_in(&tmp);
+        assert_eq!(response.unresolved, vec![]);
+        assert_eq!(
+            response.moved,
+            vec![moved(
+                entry(6, "lib/a.ex", (6, 7), &ab, "r"),
+                "lib/a.ex:5-6"
+            )]
+        );
+    }
+
+    #[test]
+    fn already_relocated_since_the_commit_then_lines_inserted_again() {
+        let a = h("a");
+        let tmp = committed(&format!("lib/a.ex:4 {a} r\n"), "x\na\ny\na\n");
+        // Relocated to line 5 after a first line was inserted.
+        tmp.file(
+            "proj/test-excuses.txt",
+            format!("{FRONTMATTER}\nlib/a.ex\n:5         {a} r\n"),
+        );
+        tmp.file("proj/lib/a.ex", "new2\nnew1\nx\na\ny\na\n");
+        let response = run_in(&tmp);
+        assert_eq!(response.unresolved, vec![]);
+        assert_eq!(
+            response.moved,
+            vec![moved(entry(8, "lib/a.ex", (6, 6), &a, "r"), "lib/a.ex:5")]
+        );
+    }
+
+    #[test]
+    fn its_lines_were_removed() {
+        let a = h("a");
+        let tmp = committed(&format!("lib/a.ex:3 {a} r\n"), "a\nx\na\ny\na\n");
+        tmp.file("proj/lib/a.ex", "new\na\nx\ny\na\n");
+        let response = run_in(&tmp);
+        assert_eq!(response.moved, vec![]);
+        assert_eq!(
+            response.unresolved,
+            vec![several(
+                entry(6, "lib/a.ex", (3, 3), &a, "r"),
+                vec![at("lib/a.ex", (2, 2)), at("lib/a.ex", (5, 5))],
+                2
+            )]
+        );
+    }
+
+    #[test]
+    fn a_line_was_inserted_between_its_lines() {
+        let ab = h("a\nb");
+        let tmp = committed(
+            &format!("lib/a.ex:4-5 {ab} r\n"),
+            "a\nb\nx\na\nb\ny\na\nb\n",
+        );
+        tmp.file("proj/lib/a.ex", "a\nb\nx\na\nnew\nb\ny\na\nb\n");
+        let response = run_in(&tmp);
+        assert_eq!(response.moved, vec![]);
+        assert_eq!(
+            response.unresolved,
+            vec![several(
+                entry(6, "lib/a.ex", (4, 5), &ab, "r"),
+                vec![at("lib/a.ex", (1, 2)), at("lib/a.ex", (8, 9))],
+                2
+            )]
+        );
+    }
+
+    #[test]
+    fn a_target_that_shares_lines_with_an_entry_that_stays() {
+        let ab = h("a\nb");
+        let b = h("b");
+        let tmp = committed(&format!("lib/a.ex:4-5 {ab} r\n"), "a\nb\nx\na\nb\n");
+        tmp.file(
+            "proj/test-excuses.txt",
+            format!("{FRONTMATTER}lib/a.ex:4-5 {ab} r\nlib/a.ex:6 {b} stays\n"),
+        );
+        tmp.file("proj/lib/a.ex", "new\na\nb\nx\na\nb\n");
+        let response = run_in(&tmp);
+        assert_eq!(response.moved, vec![]);
+        assert_eq!(
+            response.unresolved,
+            vec![overlap(
+                entry(6, "lib/a.ex", (4, 5), &ab, "r"),
+                at("lib/a.ex", (5, 6)),
+                vec![other(7, "lib/a.ex:6")]
+            )]
+        );
+    }
+
+    #[test]
+    fn two_entries_with_the_same_code_and_different_reasons() {
+        let a = h("a");
+        let kept = format!("lib/a.ex:5 {a} last\nlib/a.ex:1 {a} first\n");
+        let tmp = committed(
+            &format!("{kept}lib/a.ex:3 {a} removed\n"),
+            "a\nx\na\ny\na\n",
+        );
+        // Without the reasons, the commit has three places for two entries.
+        tmp.file("proj/test-excuses.txt", format!("{FRONTMATTER}{kept}"));
+        tmp.file("proj/lib/a.ex", "new\na\nx\na\ny\na\n");
+        let response = run_in(&tmp);
+        assert_eq!(response.unresolved, vec![]);
+        assert_eq!(
+            response.moved,
+            vec![
+                moved(entry(6, "lib/a.ex", (6, 6), &a, "last"), "lib/a.ex:5"),
+                moved(entry(7, "lib/a.ex", (2, 2), &a, "first"), "lib/a.ex:1"),
+            ]
+        );
+    }
+}
+
+mod identical_entries_followed_from_a_commit {
+    use super::*;
+
+    #[test]
+    fn two_stale_entries_take_the_two_places_in_the_order_of_their_lines() {
+        let a = h("a");
+        let tmp = committed(
+            &format!("lib/a.ex:5 {a} r\nlib/a.ex:1 {a} r\n"),
+            "a\nx\na\ny\na\n",
+        );
+        tmp.file("proj/lib/a.ex", "new\na\nx\na\ny\na\n");
+        let response = run_in(&tmp);
+        assert_eq!(response.unresolved, vec![]);
+        assert_eq!(
+            response.moved,
+            vec![
+                moved(entry(6, "lib/a.ex", (6, 6), &a, "r"), "lib/a.ex:5"),
+                moved(entry(7, "lib/a.ex", (2, 2), &a, "r"), "lib/a.ex:1"),
+            ]
+        );
+    }
+
+    #[test]
+    fn one_looks_sound_and_the_other_one_takes_the_place_left() {
+        let a = h("a");
+        let tmp = committed(
+            &format!("lib/a.ex:1 {a} r\nlib/a.ex:3 {a} r\n"),
+            "a\nx\na\ny\n",
+        );
+        tmp.file("proj/lib/a.ex", "new1\nnew2\na\nx\na\ny\n");
+        let response = run_in(&tmp);
+        assert_eq!(response.unresolved, vec![]);
+        assert_eq!(
+            response.moved,
+            vec![moved(entry(6, "lib/a.ex", (5, 5), &a, "r"), "lib/a.ex:1")]
+        );
+    }
+
+    #[test]
+    fn one_more_added_since_the_commit_all_stale() {
+        let a = h("a");
+        let tmp = committed(
+            &format!("lib/a.ex:1 {a} r\nlib/a.ex:3 {a} r\n"),
+            "a\nx\na\ny\na\n",
+        );
+        tmp.file(
+            "proj/test-excuses.txt",
+            format!("{FRONTMATTER}lib/a.ex:1 {a} r\nlib/a.ex:3 {a} r\nlib/a.ex:5 {a} r\n"),
+        );
+        tmp.file("proj/lib/a.ex", "new\na\nx\na\ny\na\n");
+        let response = run_in(&tmp);
+        assert_eq!(response.moved, vec![]);
+        let matches = [2, 4, 6].map(|line| at("lib/a.ex", (line, line)));
+        assert_eq!(
+            response.unresolved,
+            [(6, 1), (7, 3), (8, 5)]
+                .map(|(line, start)| several(
+                    entry(line, "lib/a.ex", (start, start), &a, "r"),
+                    matches.to_vec(),
+                    3
+                ))
+                .to_vec()
+        );
+    }
+
+    #[test]
+    fn one_removed_since_the_commit() {
+        let a = h("a");
+        let tmp = committed(
+            &format!("lib/a.ex:1 {a} r\nlib/a.ex:3 {a} r\n"),
+            "a\nx\na\ny\n",
+        );
+        tmp.file(
+            "proj/test-excuses.txt",
+            format!("{FRONTMATTER}lib/a.ex:3 {a} r\n"),
+        );
+        tmp.file("proj/lib/a.ex", "new\na\nx\na\ny\n");
+        let response = run_in(&tmp);
+        assert_eq!(response.moved, vec![]);
+        assert_eq!(
+            response.unresolved,
+            vec![several(
+                entry(6, "lib/a.ex", (3, 3), &a, "r"),
+                vec![at("lib/a.ex", (2, 2)), at("lib/a.ex", (4, 4))],
+                2
+            )]
+        );
+    }
+
+    #[test]
+    fn one_added_since_the_commit_and_sound_at_its_own_copy() {
+        let a = h("a");
+        let tmp = committed(&format!("lib/a.ex:1 {a} r\n"), "a\nx\na\n");
+        tmp.file(
+            "proj/test-excuses.txt",
+            format!("{FRONTMATTER}lib/a.ex:1 {a} r\nlib/a.ex:4 {a} r\n"),
+        );
+        tmp.file("proj/lib/a.ex", "new\na\nx\na\n");
+        let response = run_in(&tmp);
+        assert_eq!(response.unresolved, vec![]);
+        assert_eq!(
+            response.moved,
+            vec![moved(entry(6, "lib/a.ex", (2, 2), &a, "r"), "lib/a.ex:1")]
+        );
+    }
+}
+
+mod repository_layouts {
+    use super::*;
+
+    #[test]
+    fn the_excuse_file_in_a_subdirectory_of_the_repository() {
+        let a = h("a");
+        let tmp = TestDir::new();
+        let excuses = format!("{FRONTMATTER}lib/a.ex:3 {a} r\n");
+        committed_repo(
+            &tmp,
+            "repo",
+            &[
+                ("proj/test-excuses.txt", &excuses),
+                ("proj/lib/a.ex", "a\nx\na\n"),
+            ],
+        );
+        tmp.file("repo/proj/lib/a.ex", "new\na\nx\na\n");
+        let response = run(&options(&tmp.path("repo/proj")));
+        assert_eq!(response.unresolved, vec![]);
+        assert_eq!(
+            response.moved,
+            vec![moved(entry(6, "lib/a.ex", (4, 4), &a, "r"), "lib/a.ex:3")]
+        );
+    }
+
+    #[test]
+    fn a_linked_worktree_of_the_repository() {
+        let a = h("a");
+        let tmp = committed(&format!("lib/a.ex:3 {a} r\n"), "a\nx\na\n");
+        let linked = tmp.path("linked");
+        git(
+            &tmp.path("proj"),
+            &["worktree", "add", "--quiet", "--detach", &linked],
+        );
+        tmp.file("linked/lib/a.ex", "new\na\nx\na\n");
+        let response = run(&options(&linked));
+        assert_eq!(response.unresolved, vec![]);
+        assert_eq!(
+            response.moved,
+            vec![moved(entry(6, "lib/a.ex", (4, 4), &a, "r"), "lib/a.ex:3")]
+        );
+    }
+}
+
+#[test]
+fn an_excuse_file_named_through_a_symlinked_directory_is_followed_from_a_commit() {
+    let a = h("a");
+    let tmp = committed(&format!("lib/a.ex:3 {a} r\n"), "a\nx\na\n");
+    symlink(tmp.path("proj"), tmp.path("link")).expect("creating a symlink");
+    tmp.file("proj/lib/a.ex", "new\na\nx\na\n");
+    let response = run(&RelocateOptions {
+        exfile: Some("link/test-excuses.txt".to_string()),
+        ..options(&tmp.path(""))
+    });
+    assert_eq!(response.unresolved, vec![]);
+    assert_eq!(
+        response.moved,
+        vec![moved(
+            entry(6, "link/lib/a.ex", (4, 4), &a, "r"),
+            "link/lib/a.ex:3"
+        )]
+    );
+}
+
+mod source_changed_by_the_latest_commit_without_the_excuse_file {
+    use super::*;
+
+    // Two commits: the entry is up to date in the first one, tagged `before`, and
+    // stale in the second one.
+    fn two_commits() -> TestDir {
+        let tmp = committed(&format!("lib/a.ex:3 {} r\n", h("a")), "a\nx\na\n");
+        let root = tmp.path("proj");
+        git(
+            &root,
+            &[
+                "-c",
+                "tag.gpgsign=false",
+                "tag",
+                "--annotate",
+                "before",
+                "-m",
+                "before",
+            ],
+        );
+        tmp.file("proj/lib/a.ex", "new\na\nx\na\n");
+        git(&root, &["commit", "--quiet", "--all", "-m", "source only"]);
+        tmp
+    }
+
+    fn assert_moves(response: &RelocateResponse) {
+        assert_eq!(response.unresolved, vec![]);
+        assert_eq!(
+            response.moved,
+            vec![moved(
+                entry(6, "lib/a.ex", (4, 4), &h("a"), "r"),
+                "lib/a.ex:3"
+            )]
+        );
+    }
+
+    #[test]
+    fn no_option() {
+        let response = run_in(&two_commits());
+        assert_eq!(response.moved, vec![]);
+        assert_eq!(
+            response.unresolved,
+            vec![several(
+                entry(6, "lib/a.ex", (3, 3), &h("a"), "r"),
+                vec![at("lib/a.ex", (2, 2)), at("lib/a.ex", (4, 4))],
+                2
+            )]
+        );
+    }
+
+    #[test]
+    fn the_abbreviated_hash_of_the_commit_before() {
+        let tmp = two_commits();
+        let hash = git(&tmp.path("proj"), &["rev-parse", "--short", "HEAD~1"]);
+        assert_moves(&run(&since(&tmp, hash.trim())));
+    }
+
+    #[test]
+    fn an_annotated_tag_of_the_commit_before() {
+        assert_moves(&run(&since(&two_commits(), "before")));
+    }
+}
+
+mod nothing_to_compare_with {
+    use super::*;
+
+    // Adds a stale entry whose code is at lines 2 and 4 to the working tree, and checks
+    // that it stays.
+    fn assert_several_matches(tmp: &TestDir) {
+        let a = h("a");
+        tmp.file(
+            "proj/test-excuses.txt",
+            format!("{FRONTMATTER}lib/a.ex:3 {a} r\n"),
+        );
+        tmp.file("proj/lib/a.ex", "new\na\nx\na\n");
+        let response = run_in(tmp);
+        assert_eq!(response.moved, vec![]);
+        assert_eq!(
+            response.unresolved,
+            vec![several(
+                entry(6, "lib/a.ex", (3, 3), &a, "r"),
+                vec![at("lib/a.ex", (2, 2)), at("lib/a.ex", (4, 4))],
+                2
+            )]
+        );
+    }
+
+    fn repo(files: &[(&str, &str)]) -> TestDir {
+        let tmp = TestDir::new();
+        committed_repo(&tmp, "proj", files);
+        tmp
+    }
+
+    #[test]
+    fn a_repository_without_a_commit() {
+        let tmp = TestDir::new();
+        git(&tmp.dir("proj"), &["init", "--quiet"]);
+        assert_several_matches(&tmp);
+    }
+
+    #[test]
+    fn the_commit_does_not_hold_the_excuse_file() {
+        assert_several_matches(&repo(&[("lib/a.ex", "a\nx\na\n")]));
+    }
+
+    #[test]
+    fn the_commit_does_not_hold_the_source_file() {
+        let excuses = format!("{FRONTMATTER}lib/a.ex:3 {} r\n", h("a"));
+        assert_several_matches(&repo(&[("test-excuses.txt", &excuses)]));
+    }
+
+    #[test]
+    fn the_commit_does_not_hold_the_entry() {
+        assert_several_matches(&repo(&[
+            ("test-excuses.txt", FRONTMATTER),
+            ("lib/a.ex", "a\nx\na\n"),
+        ]));
+    }
+
+    #[test]
+    fn the_commit_holds_an_invalid_excuse_file() {
+        let excuses = format!(
+            "{FRONTMATTER}lib/a.ex:3 {} r\nlib/a.ex:1 nothash r\n",
+            h("a")
+        );
+        assert_several_matches(&repo(&[
+            ("test-excuses.txt", &excuses),
+            ("lib/a.ex", "a\nx\na\n"),
+        ]));
+    }
+}
+
+mod unusable_git_baseline {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn the_option_names_no_commit_and_no_entry_is_stale() {
+        // Not sorted: writing the file would change it.
+        let body = format!("lib/a.ex:2 {} x\nlib/a.ex:1 {} a\n", h("x"), h("a"));
+        let tmp = committed(&body, "a\nx\n");
+        assert_eq!(
+            serde_json::to_value(error(&since(&tmp, "nope"))).expect("encoding"),
+            json!({
+                "code": "git_baseline_unusable",
+                "message": "cannot use the git baseline nope",
+                "details": {"baseline": "nope", "cause": "revspec 'nope' not found"},
+            })
+        );
+        assert_eq!(excuses(&tmp), format!("{FRONTMATTER}{body}"));
+    }
+
+    #[test]
+    fn the_option_outside_a_git_repository() {
+        let tmp = project(&format!("lib/a.ex:1 {} r\n", h("a")));
+        tmp.file("proj/lib/a.ex", "a\n");
+        assert_eq!(
+            serde_json::to_value(error(&since(&tmp, "6f13c84"))).expect("encoding"),
+            json!({
+                "code": "git_baseline_unusable",
+                "message": "cannot use the git baseline 6f13c84",
+                "details": {"baseline": "6f13c84", "cause": "not in a git repository"},
+            })
+        );
+    }
+
+    #[test]
+    fn git_cannot_read_the_source_file_of_the_commit() {
+        let body = format!("lib/a.ex:3 {} r\n", h("a"));
+        let tmp = committed(&body, "a\nx\na\n");
+        let blob = git(&tmp.path("proj"), &["rev-parse", "HEAD:lib/a.ex"]);
+        let (directory, file) = blob.trim().split_at(2);
+        fs::remove_file(tmp.path(&format!("proj/.git/objects/{directory}/{file}")))
+            .expect("removing the object of the source file");
+        tmp.file("proj/lib/a.ex", "new\na\nx\na\n");
+        let encoded = serde_json::to_value(error(&options(&tmp.path("proj")))).expect("encoding");
+        assert_eq!(encoded["code"], "git_baseline_unusable");
+        assert_eq!(encoded["details"]["baseline"], "HEAD");
+        assert_eq!(excuses(&tmp), format!("{FRONTMATTER}{body}"));
+    }
+
+    // A repository git refuses to open, for its invalid configuration.
+    fn broken_repository(body: &str) -> TestDir {
+        let tmp = TestDir::new();
+        committed_repo(&tmp, "proj", &[]);
+        tmp.file("proj/.git/config", "[core\n");
+        tmp.file("proj/test-excuses.txt", format!("{FRONTMATTER}{body}"));
+        tmp
+    }
+
+    #[test]
+    fn git_cannot_open_the_repository_and_an_entry_is_at_several_places() {
+        let body = format!(
+            "lib/a.ex:3 {} several\nlib/a.ex:1 {} moves\n",
+            h("a"),
+            h("b")
+        );
+        let tmp = broken_repository(&body);
+        tmp.file("proj/lib/a.ex", "new\na\nx\na\nb\n");
+        let encoded = serde_json::to_value(error(&options(&tmp.path("proj")))).expect("encoding");
+        assert_eq!(encoded["code"], "git_baseline_unusable");
+        assert_eq!(encoded["details"]["baseline"], "HEAD");
+        assert_eq!(excuses(&tmp), format!("{FRONTMATTER}{body}"));
+    }
+
+    #[test]
+    fn git_cannot_open_the_repository_and_entries_are_at_a_single_place() {
+        let b = h("b");
+        let tmp = broken_repository(&format!("lib/a.ex:1 {b} moves\n"));
+        tmp.file("proj/lib/a.ex", "new\nb\n");
+        let response = run_in(&tmp);
+        assert_eq!(response.unresolved, vec![]);
+        assert_eq!(
+            response.moved,
+            vec![moved(
+                entry(6, "lib/a.ex", (2, 2), &b, "moves"),
+                "lib/a.ex:1"
             )]
         );
     }

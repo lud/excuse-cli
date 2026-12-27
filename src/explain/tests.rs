@@ -2,7 +2,7 @@ use super::*;
 
 // The error codes of the Errors section of `003.spec.cli-commands`, and those of the Claude Code
 // hook, in alphabetical order.
-const ERRORS: [&str; 28] = [
+const ERRORS: [&str; 30] = [
     "add_refused",
     "coverage_command_failed",
     "coverage_command_not_configured",
@@ -15,10 +15,12 @@ const ERRORS: [&str; 28] = [
     "excuse_file_not_found",
     "excuse_file_unreadable",
     "excuse_file_unwritable",
+    "git_baseline_unusable",
     "git_unavailable",
     "hook_input_invalid",
     "hook_state_unusable",
     "invalid_arguments",
+    "move_refused",
     "not_a_git_repository",
     "rehash_refused",
     "report_empty",
@@ -61,6 +63,16 @@ const RM: [&str; 2] = ["not_found", "overlap"];
 
 const RELOCATE: [&str; 4] = ["no_match", "overlap", "repeated_match", "several_matches"];
 
+const MOVE: [&str; 7] = [
+    "blank",
+    "missing_file",
+    "not_a_file",
+    "not_found",
+    "outside_root",
+    "overlap",
+    "past_end_of_file",
+];
+
 const REHASH: [&str; 6] = [
     "missing_file",
     "not_a_file",
@@ -70,12 +82,13 @@ const REHASH: [&str; 6] = [
     "past_end_of_file",
 ];
 
-fn commands() -> [(&'static str, &'static [&'static str]); 5] {
+fn commands() -> [(&'static str, &'static [&'static str]); 6] {
     [
         ("check", &CHECK),
         ("add", &ADD),
         ("rm", &RM),
         ("relocate", &RELOCATE),
+        ("move", &MOVE),
         ("rehash", &REHASH),
     ]
 }
@@ -153,6 +166,7 @@ mod everything {
                     add: strings(&ADD),
                     rm: strings(&RM),
                     relocate: strings(&RELOCATE),
+                    r#move: strings(&MOVE),
                     rehash: strings(&REHASH),
                 },
             })
@@ -166,10 +180,11 @@ mod everything {
         assert_eq!(value["status"], "ok");
         assert_eq!(value["errors"][0], "add_refused");
         assert_eq!(value["problems"]["check"][0], "excused_covered");
+        assert_eq!(value["problems"]["move"][0], "blank");
         assert_key_order(
             &response,
             &[
-                "status", "errors", "problems", "check", "add", "rm", "relocate", "rehash",
+                "status", "errors", "problems", "check", "add", "rm", "relocate", "move", "rehash",
             ],
         );
     }
@@ -365,6 +380,44 @@ mod problems {
             &explained(&problem("check", "uncovered")),
             &["status", "command", "kind", "explanation"],
         );
+    }
+}
+
+mod code_that_is_now_elsewhere {
+    use super::*;
+
+    fn assert_moves_with_move(command: &str, kind: &str) {
+        let text = problem_text(command, kind);
+        assert!(text.contains("excuse move"), "{command} {kind}: {text}");
+        assert!(!text.contains("excuse add"), "{command} {kind}: {text}");
+    }
+
+    #[test]
+    fn relocate_several_matches_names_move_and_git_baseline() {
+        assert_moves_with_move("relocate", "several_matches");
+        let text = problem_text("relocate", "several_matches");
+        assert!(text.contains("--git-baseline"), "{text}");
+    }
+
+    #[test]
+    fn relocate_overlap_names_move() {
+        let text = problem_text("relocate", "overlap");
+        assert!(text.contains("excuse move"), "{text}");
+    }
+
+    #[test]
+    fn the_other_kinds_name_move() {
+        assert_moves_with_move("relocate", "no_match");
+        for command in ["check", "rehash"] {
+            for kind in [
+                "missing_file",
+                "not_a_file",
+                "outside_root",
+                "past_end_of_file",
+            ] {
+                assert_moves_with_move(command, kind);
+            }
+        }
     }
 }
 

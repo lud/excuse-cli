@@ -1,1 +1,1 @@
-The path of the entry is not a regular file: it ends with a slash or leads to a directory. An entry excuses lines of one file. Remove it with `excuse rm`, then add the range of the file it is about with `excuse add` and the same reason, if that code still needs an excuse.
+The path of the entry is not a regular file: it ends with a slash or leads to a directory. An entry excuses lines of one file. If the code it is about still needs an excuse, move the entry to its range with `excuse move <range> <new range>`; otherwise remove it with `excuse rm`.

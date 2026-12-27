@@ -77,10 +77,14 @@ pub(crate) fn range_not_found(
         end: range.end,
         entries: overlapping
             .iter()
-            .map(|&index| OtherEntry {
-                line: entries[index].line.unwrap_or_default(),
-                range: format_path(&show(&resolved[index]), entries[index].entry.range()),
-            })
+            .map(|&index| other_entry(&entries[index], &show(&resolved[index])))
             .collect(),
+    }
+}
+
+pub(crate) fn other_entry(commented: &CommentedEntry, path: &str) -> OtherEntry {
+    OtherEntry {
+        line: commented.line.unwrap_or_default(),
+        range: format_path(path, commented.entry.range()),
     }
 }

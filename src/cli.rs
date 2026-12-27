@@ -22,6 +22,8 @@ use crate::explain::{ExplainRequest, explain};
 use crate::explain_text::render_explain;
 use crate::init::{InitOptions, init};
 use crate::init_text::render_init;
+use crate::move_entry::{MoveOptions, move_entry};
+use crate::move_text::render_move;
 use crate::rehash::{RehashOptions, RehashTarget, rehash};
 use crate::rehash_text::render_rehash;
 use crate::relocate::{RelocateOptions, relocate};
@@ -163,7 +165,21 @@ enum Command {
         if_exists: bool,
     },
     #[command(about = "Move stale entries to where their exact code now is in the same file")]
-    Relocate,
+    Relocate {
+        #[arg(
+            long,
+            value_name = "COMMIT",
+            help = "Commit to compare with when the code of an entry is found at several places, the latest one by default"
+        )]
+        git_baseline: Option<String>,
+    },
+    #[command(about = "Move an entry to the range where its code now is, keeping its reason")]
+    Move {
+        #[arg(value_name = "FROM", help = "Range of the entry to move")]
+        from: String,
+        #[arg(value_name = "TO", help = "Range where its code now is")]
+        to: String,
+    },
     #[command(
         about = "Record the hash of the current code of entries whose code changed",
         group(ArgGroup::new("target").required(true).multiple(false))
@@ -450,15 +466,30 @@ where
                 )
             })
         }
-        Command::Relocate => {
+        Command::Relocate { git_baseline } => {
             let options = RelocateOptions {
                 cwd: cwd.clone(),
                 exfile: cli.exfile,
+                git_baseline,
             };
             relocate(&options, &mut warn).map(|response| {
                 (
                     response.status.exit_code(),
                     encode(&response, json, render_relocate),
+                )
+            })
+        }
+        Command::Move { from, to } => {
+            let options = MoveOptions {
+                cwd: cwd.clone(),
+                exfile: cli.exfile,
+                from,
+                to,
+            };
+            move_entry(&options, &mut warn).map(|response| {
+                (
+                    response.status.exit_code(),
+                    encode(&response, json, render_move),
                 )
             })
         }

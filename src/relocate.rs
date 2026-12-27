@@ -1,12 +1,15 @@
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 use crate::check::{EntryRef, OtherEntry, load_document, make_entry_ref, write_document};
-use crate::entry_checks::{self, EntryProblem, Source};
+use crate::entry_checks::{self, EntryChecks, EntryProblem, Source};
 use crate::error::Error;
+use crate::excuse_document::{Document, parse_document};
 use crate::excuse_entry::Entry;
 use crate::excuse_formatter::format_path;
+use crate::excuse_hasher;
 use crate::exit_codes::Status;
 use crate::explain::RelocateKind;
+use crate::git_baseline::{Baseline, follow_range};
 use crate::paths;
 use crate::warning::Warning;
 
@@ -14,6 +17,7 @@ use crate::warning::Warning;
 pub struct RelocateOptions {
     pub cwd: String,
     pub exfile: Option<String>,
+    pub git_baseline: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
@@ -119,7 +123,25 @@ pub fn relocate(
     candidates.sort_unstable();
     candidates.dedup();
 
-    let searches = search_blocks(&checks.paths, &entries, &candidates, &sources);
+    let mut searches = search_blocks(&checks.paths, &entries, &candidates, &sources);
+
+    let several: Vec<usize> = candidates
+        .iter()
+        .copied()
+        .filter(|index| matches!(searches[index], Search::Several { .. }))
+        .collect();
+    let commit = options.git_baseline.as_deref();
+    if (commit.is_some() || !several.is_empty())
+        && let Some(baseline) = Baseline::open(&root, commit)?
+        && let Some(then) = baseline_document(&baseline, &excuse_path)?
+    {
+        let followed = follow_identical(
+            &baseline, &then, &root, &entries, &checks, &sources, &several,
+        )?;
+        for (index, start) in followed {
+            searches.insert(index, Search::One(start));
+        }
+    }
 
     let mut by_path: HashMap<&str, Vec<usize>> = HashMap::new();
     for (index, path) in checks.paths.iter().enumerate() {
@@ -284,6 +306,72 @@ pub fn relocate(
         unresolved,
         max_entry_problems_shown: document.frontmatter.config.max_entry_problems_shown,
     })
+}
+
+// An invalid excuse file tells no place, like a missing one.
+fn baseline_document(baseline: &Baseline, excuse_path: &str) -> Result<Option<Document>, Error> {
+    Ok(baseline
+        .read(excuse_path)?
+        .and_then(|bytes| parse_document(&bytes).ok()))
+}
+
+// The new start of each entry of `several` whose place is told by the baseline.
+fn follow_identical(
+    baseline: &Baseline,
+    then: &Document,
+    root: &str,
+    entries: &[Entry],
+    checks: &EntryChecks,
+    sources: &HashMap<String, Source>,
+    several: &[usize],
+) -> Result<Vec<(usize, u32)>, Error> {
+    let identity = |index: usize| {
+        let entry = &entries[index];
+        (checks.paths[index].as_str(), entry.hash(), entry.reason())
+    };
+    let mut stale_by_identity: HashMap<(&str, &str, &str), Vec<usize>> = HashMap::new();
+    for &index in several {
+        stale_by_identity
+            .entry(identity(index))
+            .or_default()
+            .push(index);
+    }
+
+    let mut followed = Vec::new();
+    for ((path, hash, reason), mut stale) in stale_by_identity {
+        let (Some(bytes), Source::Lines(now)) = (baseline.read(path)?, &sources[path]) else {
+            continue;
+        };
+        let before = excuse_hasher::from_bytes(&bytes);
+        let mut places: BTreeSet<(u32, u32)> = then
+            .entries
+            .iter()
+            .map(|commented| &commented.entry)
+            .filter(|entry| {
+                paths::resolve(root, entry.path()) == path
+                    && entry.hash() == hash
+                    && entry.reason() == reason
+                    && before
+                        .hash_range(entry.range())
+                        .is_ok_and(|found| found == hash)
+            })
+            .filter_map(|entry| follow_range(&before, now, entry.range()))
+            .collect();
+        for &index in &checks.sound {
+            if identity(index) == (path, hash, reason) {
+                places.remove(&entries[index].range());
+            }
+        }
+        if places.len() == stale.len() {
+            stale.sort_by_key(|&index| entries[index].range());
+            followed.extend(
+                stale
+                    .into_iter()
+                    .zip(places.into_iter().map(|(start, _)| start)),
+            );
+        }
+    }
+    Ok(followed)
 }
 
 fn search_blocks(

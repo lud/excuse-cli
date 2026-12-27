@@ -43,8 +43,13 @@ the report as it is and runs no test.
 - `excuse add <range>... <reason>`: excuses ranges of uncovered code, with one reason for
   all.
 - `excuse rm <range>...`: removes the entries at exactly these ranges.
-- `excuse relocate`: moves stale entries to where their exact code now is in the same
-  file.
+- `excuse relocate [--git-baseline <commit>]`: moves stale entries to where their exact code
+  now is in the same file. When that code is at several places, the lines added and removed
+  since the latest git commit tell which one is meant. Name the last commit where the
+  excuse file was up to date with `--git-baseline` when it is not the latest one.
+- `excuse move <from> <to>`: moves the entry at exactly the range `<from>` to the range
+  `<to>`, in the same file or in another one, keeping its reason. For code that `relocate`
+  cannot follow: at several places, moved to another file, or changed as well as moved.
 - `excuse rehash <range>... | --in <path> | --all`: accepts changed code for existing
   entries by recording the hash of their current code.
 - `excuse explain [<code> | <command> [<kind>]]`: explains an error or a problem, and how to

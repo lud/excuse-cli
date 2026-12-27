@@ -16,6 +16,7 @@ pub fn render_explain(response: &ExplainResponse) -> String {
                 ("add", &all.problems.add),
                 ("rm", &all.problems.rm),
                 ("relocate", &all.problems.relocate),
+                ("move", &all.problems.r#move),
                 ("rehash", &all.problems.rehash),
             ];
             for (command, kinds) in commands {

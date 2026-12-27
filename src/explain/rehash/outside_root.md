@@ -1,1 +1,1 @@
-The path of the entry leads outside the directory of the excuse file, so its code is not read. Remove the entry with `excuse rm`, then, if the code is in the project, add its right path with `excuse add` and the same reason.
+The path of the entry leads outside the directory of the excuse file, so its code is not read. If the code is in the project, move the entry to its right path with `excuse move <range> <new range>`; otherwise remove it with `excuse rm`.

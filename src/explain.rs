@@ -34,6 +34,7 @@ pub struct ProblemKinds {
     pub add: Vec<String>,
     pub rm: Vec<String>,
     pub relocate: Vec<String>,
+    pub r#move: Vec<String>,
     pub rehash: Vec<String>,
 }
 
@@ -76,6 +77,7 @@ fn kinds_of(command: &str) -> Option<Vec<String>> {
         "add" => names::<AddKind>(),
         "rm" => names::<RmKind>(),
         "relocate" => names::<RelocateKind>(),
+        "move" => names::<MoveKind>(),
         "rehash" => names::<RehashKind>(),
         _ => return None,
     })
@@ -87,6 +89,7 @@ fn problem_text(command: &str, kind: &str) -> Option<String> {
         "add" => text_of(kind, AddKind::text),
         "rm" => text_of(kind, RmKind::text),
         "relocate" => text_of(kind, RelocateKind::text),
+        "move" => text_of(kind, MoveKind::text),
         "rehash" => text_of(kind, RehashKind::text),
         _ => None,
     }
@@ -102,6 +105,7 @@ pub fn explain(request: &ExplainRequest) -> Result<ExplainResponse, Error> {
                 add: names::<AddKind>(),
                 rm: names::<RmKind>(),
                 relocate: names::<RelocateKind>(),
+                r#move: names::<MoveKind>(),
                 rehash: names::<RehashKind>(),
             },
         })),
@@ -182,10 +186,12 @@ pub(crate) enum ErrorCode {
     ExcuseFileNotFound,
     ExcuseFileUnreadable,
     ExcuseFileUnwritable,
+    GitBaselineUnusable,
     GitUnavailable,
     HookInputInvalid,
     HookStateUnusable,
     InvalidArguments,
+    MoveRefused,
     NotAGitRepository,
     RehashRefused,
     ReportEmpty,
@@ -219,10 +225,12 @@ impl ErrorCode {
             Self::ExcuseFileNotFound => include_str!("explain/excuse_file_not_found.md"),
             Self::ExcuseFileUnreadable => include_str!("explain/excuse_file_unreadable.md"),
             Self::ExcuseFileUnwritable => include_str!("explain/excuse_file_unwritable.md"),
+            Self::GitBaselineUnusable => include_str!("explain/git_baseline_unusable.md"),
             Self::GitUnavailable => include_str!("explain/git_unavailable.md"),
             Self::HookInputInvalid => include_str!("explain/hook_input_invalid.md"),
             Self::HookStateUnusable => include_str!("explain/hook_state_unusable.md"),
             Self::InvalidArguments => include_str!("explain/invalid_arguments.md"),
+            Self::MoveRefused => include_str!("explain/move_refused.md"),
             Self::NotAGitRepository => include_str!("explain/not_a_git_repository.md"),
             Self::RehashRefused => include_str!("explain/rehash_refused.md"),
             Self::ReportEmpty => include_str!("explain/report_empty.md"),
@@ -339,6 +347,34 @@ impl RelocateKind {
             Self::Overlap => include_str!("explain/relocate/overlap.md"),
             Self::RepeatedMatch => include_str!("explain/relocate/repeated_match.md"),
             Self::SeveralMatches => include_str!("explain/relocate/several_matches.md"),
+        }
+    }
+}
+
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, strum::EnumString, strum::EnumIter, strum::IntoStaticStr,
+)]
+#[strum(serialize_all = "snake_case")]
+pub(crate) enum MoveKind {
+    Blank,
+    MissingFile,
+    NotAFile,
+    NotFound,
+    OutsideRoot,
+    Overlap,
+    PastEndOfFile,
+}
+
+impl MoveKind {
+    fn text(self) -> &'static str {
+        match self {
+            Self::Blank => include_str!("explain/move/blank.md"),
+            Self::MissingFile => include_str!("explain/move/missing_file.md"),
+            Self::NotAFile => include_str!("explain/move/not_a_file.md"),
+            Self::NotFound => include_str!("explain/move/not_found.md"),
+            Self::OutsideRoot => include_str!("explain/move/outside_root.md"),
+            Self::Overlap => include_str!("explain/move/overlap.md"),
+            Self::PastEndOfFile => include_str!("explain/move/past_end_of_file.md"),
         }
     }
 }

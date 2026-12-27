@@ -6,6 +6,7 @@ use crate::coverage_report::ReportError;
 use crate::entry_checks::EntryCheckError;
 use crate::excuse_document::DocumentError;
 use crate::explain::ErrorCode;
+use crate::move_entry::MoveProblem;
 use crate::paths::DiscoveryError;
 use crate::rehash::RehashProblem;
 use crate::rm::RangeNotFound;
@@ -55,6 +56,17 @@ pub enum Error {
     RehashRefused {
         path: String,
         problems: Vec<RehashProblem>,
+    },
+    #[error("{}", move_refused_message(path, problems))]
+    MoveRefused {
+        path: String,
+        problems: Vec<MoveProblem>,
+    },
+    #[error("cannot use the git baseline {baseline}")]
+    GitBaselineUnusable {
+        baseline: String,
+        #[source]
+        source: Box<dyn std::error::Error + Send + Sync>,
     },
     #[error("cannot use the current directory: it is unavailable or not valid UTF-8")]
     CurrentDirUnavailable,
@@ -130,6 +142,8 @@ impl Error {
             Error::RmRefused { .. } => ErrorCode::RmRefused,
             Error::RehashRefused { .. } => ErrorCode::RehashRefused,
             Error::CoverageCommandNotConfigured => ErrorCode::CoverageCommandNotConfigured,
+            Error::MoveRefused { .. } => ErrorCode::MoveRefused,
+            Error::GitBaselineUnusable { .. } => ErrorCode::GitBaselineUnusable,
             Error::CoverageCommandFailed { .. } => ErrorCode::CoverageCommandFailed,
             Error::CoverageReportNotUpdated { .. } => ErrorCode::CoverageReportNotUpdated,
             Error::HookStateUnusable { .. } => ErrorCode::HookStateUnusable,
@@ -164,6 +178,12 @@ fn rehash_refused_message(path: &str, problems: &[RehashProblem]) -> String {
     let count = problems.len();
     let noun = if count == 1 { "problem" } else { "problems" };
     format!("cannot rehash entries of the excuse file {path}: the request has {count} {noun}")
+}
+
+fn move_refused_message(path: &str, problems: &[MoveProblem]) -> String {
+    let count = problems.len();
+    let noun = if count == 1 { "problem" } else { "problems" };
+    format!("cannot move an entry of the excuse file {path}: the request has {count} {noun}")
 }
 
 impl serde::Serialize for Error {
@@ -285,6 +305,18 @@ impl serde::Serialize for Details<'_> {
                 let mut state = serializer.serialize_struct("Details", 2)?;
                 state.serialize_field("path", path)?;
                 state.serialize_field("problems", problems)?;
+                state.end()
+            }
+            Error::MoveRefused { path, problems } => {
+                let mut state = serializer.serialize_struct("Details", 2)?;
+                state.serialize_field("path", path)?;
+                state.serialize_field("problems", problems)?;
+                state.end()
+            }
+            Error::GitBaselineUnusable { baseline, source } => {
+                let mut state = serializer.serialize_struct("Details", 2)?;
+                state.serialize_field("baseline", baseline)?;
+                state.serialize_field("cause", &source.to_string())?;
                 state.end()
             }
             Error::CurrentDirUnavailable

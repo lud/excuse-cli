@@ -65,6 +65,7 @@ fn everything_errors_first_then_problems_by_command() {
             add: strings(&["blank"]),
             rm: strings(&["not_found"]),
             relocate: strings(&["no_match"]),
+            r#move: strings(&["blank", "not_found"]),
             rehash: strings(&["missing_file", "not_found"]),
         },
     });
@@ -77,6 +78,8 @@ fn everything_errors_first_then_problems_by_command() {
          add blank\n\
          rm not_found\n\
          relocate no_match\n\
+         move blank\n\
+         move not_found\n\
          rehash missing_file\n\
          rehash not_found\n"
     );
@@ -87,10 +90,10 @@ fn the_list_of_everything_from_the_core() {
     let response = crate::explain::explain(&crate::explain::ExplainRequest::All).expect("the list");
     let text = render_explain(&response);
     let lines: Vec<&str> = text.lines().collect();
-    assert_eq!(lines.len(), 28 + 9 + 9 + 2 + 4 + 6);
+    assert_eq!(lines.len(), 30 + 9 + 9 + 2 + 4 + 7 + 6);
     assert_eq!(lines[0], "add_refused");
-    assert_eq!(lines[27], "source_unreadable");
-    assert_eq!(lines[28], "check excused_covered");
+    assert_eq!(lines[29], "source_unreadable");
+    assert_eq!(lines[30], "check excused_covered");
     assert_eq!(lines[lines.len() - 1], "rehash past_end_of_file");
     assert!(text.ends_with('\n') && !text.ends_with("\n\n"));
 }

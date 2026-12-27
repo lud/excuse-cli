@@ -36,6 +36,14 @@ impl LineSet {
         u32::try_from(self.0.len()).unwrap_or(u32::MAX)
     }
 
+    // The lines as they are hashed, each ended by a line feed.
+    pub(crate) fn normalized(&self) -> Vec<u8> {
+        self.0
+            .iter()
+            .flat_map(|line| line.iter().copied().chain([b'\n']))
+            .collect()
+    }
+
     pub(crate) fn hash_range(&self, range: (u32, u32)) -> Result<String, RangeError> {
         let lines = self
             .lines_in(range)

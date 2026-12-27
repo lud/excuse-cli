@@ -1,0 +1,1 @@
+`excuse move` refused the request because at least one of its two ranges has a problem, and moved nothing. Each problem is listed with its range; run `excuse explain move <kind>` for the kinds of problems listed, fix the ranges concerned, then run `excuse move <from> <to>` again.

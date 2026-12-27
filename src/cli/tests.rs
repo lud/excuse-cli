@@ -680,8 +680,8 @@ mod help_and_version {
         assert_eq!(
             listed_commands(&help),
             [
-                "init", "check", "show", "add", "rm", "relocate", "rehash", "explain", "hook",
-                "help"
+                "init", "check", "show", "add", "rm", "relocate", "move", "rehash", "explain",
+                "hook", "help"
             ],
             "{help}"
         );
@@ -750,6 +750,10 @@ mod help_and_version {
             (
                 "relocate",
                 "Move stale entries to where their exact code now is in the same file",
+            ),
+            (
+                "move",
+                "Move an entry to the range where its code now is, keeping its reason",
             ),
             (
                 "rehash",
@@ -939,7 +943,7 @@ mod help_and_version {
             "Format of the coverage report (supported formats: {})",
             crate::coverage_format::CoverageFormat::names().join(", ")
         );
-        let cases: [(Option<&str>, &str, &str, Option<&str>); 16] = [
+        let cases: [(Option<&str>, &str, &str, Option<&str>); 19] = [
             (
                 None,
                 "format",
@@ -1005,6 +1009,24 @@ mod help_and_version {
                 "if_exists",
                 "Skip the ranges that match no entry instead of refusing the request",
                 None,
+            ),
+            (
+                Some("relocate"),
+                "git_baseline",
+                "Commit to compare with when the code of an entry is found at several places, the latest one by default",
+                Some("COMMIT"),
+            ),
+            (
+                Some("move"),
+                "from",
+                "Range of the entry to move",
+                Some("FROM"),
+            ),
+            (
+                Some("move"),
+                "to",
+                "Range where its code now is",
+                Some("TO"),
             ),
             (
                 Some("rehash"),
@@ -1076,13 +1098,14 @@ mod help_and_version {
 
     #[test]
     fn global_options_have_their_own_heading_after_the_options_of_the_command() {
-        let help_args: [&[&str]; 9] = [
+        let help_args: [&[&str]; 10] = [
             &["--help"],
             &["init", "--help"],
             &["check", "--help"],
             &["add", "--help"],
             &["rm", "--help"],
             &["relocate", "--help"],
+            &["move", "--help"],
             &["rehash", "--help"],
             &["hook", "--help"],
             &["hook", "claude-code", "--help"],
@@ -2905,6 +2928,7 @@ mod relocate_command {
             &RelocateOptions {
                 cwd: unresolved_project().path("proj"),
                 exfile: None,
+                git_baseline: None,
             },
             &mut |_| {},
         )
@@ -3051,6 +3075,355 @@ mod relocate_command {
                     output.stdout
                 );
             }
+        }
+    }
+}
+
+mod relocate_git_baseline {
+    use super::*;
+    use crate::test_support::{committed_repo, git};
+
+    #[test]
+    fn the_entry_moves_by_the_offset_since_that_commit() {
+        let tmp = TestDir::new();
+        let excuses = format!("{FRONTMATTER}lib/a.ex:5-6 {A_B} Debug helper\n");
+        let root = committed_repo(
+            &tmp,
+            "proj",
+            &[
+                ("test-excuses.txt", &excuses),
+                ("lib/a.ex", "a\nb\nx\ny\na\nb\n"),
+            ],
+        );
+        let baseline = git(&root, &["rev-parse", "HEAD"]);
+        tmp.file("proj/lib/a.ex", "new\na\nb\nx\ny\na\nb\n");
+        git(&root, &["commit", "--quiet", "--all", "-m", "source only"]);
+
+        let output = excuse(&root, &["relocate", "--git-baseline", baseline.trim()]);
+        assert_eq!(output.code, OK, "{}", output.stderr);
+        assert_eq!(
+            output.stdout,
+            "status: ok\n\
+             excuse_file: test-excuses.txt\n\
+             moved: 1\n\
+             \x20 - entry: lib/a.ex:6-7\n\
+             \x20   line: 6\n\
+             \x20   reason: Debug helper\n\
+             \x20   previous_range: lib/a.ex:5-6\n\
+             unresolved: 0\n"
+        );
+    }
+
+    #[test]
+    fn an_unusable_baseline_in_text() {
+        let tmp = excused_project();
+        let output = excuse(
+            &tmp.path("proj"),
+            &["relocate", "--git-baseline", "6f13c84"],
+        );
+        assert_eq!(output.code, CANNOT_RUN);
+        assert_eq!(output.stdout, "");
+        assert_eq!(
+            output.stderr,
+            "error: cannot use the git baseline 6f13c84\n\
+             \x20 caused by: not in a git repository\n\
+             \n\
+             how to fix it:\n\
+             \x20 excuse explain git_baseline_unusable\n"
+        );
+    }
+
+    #[test]
+    fn an_unusable_baseline_in_json() {
+        let tmp = excused_project();
+        let output = excuse(
+            &tmp.path("proj"),
+            &["relocate", "--git-baseline", "6f13c84", "--format", "json"],
+        );
+        assert_eq!(output.code, CANNOT_RUN);
+        assert_eq!(output.stdout, "");
+        assert_eq!(
+            json_line(&output.stderr),
+            json!({"error": {
+                "code": "git_baseline_unusable",
+                "message": "cannot use the git baseline 6f13c84",
+                "details": {"baseline": "6f13c84", "cause": "not in a git repository"},
+            }})
+        );
+    }
+}
+
+mod move_command {
+    use super::*;
+
+    const GONE: &str = "000000000000";
+
+    fn excuses(tmp: &TestDir) -> String {
+        std::fs::read_to_string(tmp.path("proj/test-excuses.txt")).expect("reading the excuses")
+    }
+
+    #[test]
+    fn the_same_code_in_text() {
+        let tmp = project(&format!("lib/a.ex:1-2 {A_B} Debug helper\n"));
+        let output = excuse(&tmp.path("proj"), &["move", "lib/a.ex:1-2", "lib/a.ex:2-3"]);
+        assert_eq!(output.code, OK, "{}", output.stderr);
+        assert_eq!(
+            output.stdout,
+            "status: ok\n\
+             excuse_file: test-excuses.txt\n\
+             moved: 1\n\
+             \x20 - entry: lib/a.ex:2-3\n\
+             \x20   line: 6\n\
+             \x20   reason: Debug helper\n\
+             \x20   previous_range: lib/a.ex:1-2\n"
+        );
+        assert_eq!(output.stderr, "");
+        assert_eq!(
+            excuses(&tmp),
+            format!("{FRONTMATTER}\nlib/a.ex\n:2-3       {A_B} Debug helper\n")
+        );
+    }
+
+    #[test]
+    fn other_code_in_text() {
+        let tmp = project(&format!("lib/a.ex:1-2 {GONE} Debug helper\n"));
+        let output = excuse(&tmp.path("proj"), &["move", "lib/a.ex:1-2", "lib/a.ex:2-3"]);
+        assert_eq!(output.code, OK, "{}", output.stderr);
+        assert_eq!(
+            output.stdout,
+            "status: ok\n\
+             excuse_file: test-excuses.txt\n\
+             moved: 1\n\
+             \x20 - entry: lib/a.ex:2-3\n\
+             \x20   line: 6\n\
+             \x20   reason: Debug helper\n\
+             \x20   previous_range: lib/a.ex:1-2\n\
+             \x20   code: changed, check that the reason still holds\n"
+        );
+    }
+
+    #[test]
+    fn the_response_in_json_with_its_keys_in_order() {
+        let tmp = project(&format!("lib/a.ex:1-2 {GONE} Debug helper\n"));
+        let output = excuse(
+            &tmp.path("proj"),
+            &["move", "lib/a.ex:1-2", "lib/a.ex:2-3", "--format", "json"],
+        );
+        assert_eq!(output.code, OK, "{}", output.stderr);
+        assert_eq!(
+            output.stdout,
+            format!(
+                "{{\"status\":\"ok\",\"excuse_file\":\"test-excuses.txt\",\"moved\":[\
+                 {{\"line\":6,\"range\":\"lib/a.ex:2-3\",\"path\":\"lib/a.ex\",\"start\":2,\"end\":3,\
+                 \"hash\":\"{A_B}\",\"reason\":\"Debug helper\",\
+                 \"previous_range\":\"lib/a.ex:1-2\",\"previous_hash\":\"{GONE}\"}}]}}\n"
+            )
+        );
+        assert_eq!(output.stderr, "");
+    }
+
+    #[test]
+    fn refused_with_two_problems_in_text() {
+        let tmp = excused_project();
+        let output = excuse(&tmp.path("proj"), &["move", "lib/a.ex:2", "lib/a.ex:9"]);
+        assert_eq!(output.code, CANNOT_RUN);
+        assert_eq!(output.stdout, "");
+        assert_eq!(
+            output.stderr,
+            "error: cannot move an entry of the excuse file test-excuses.txt: the request has 2 problems\n\
+             \x20 lib/a.ex:2: no entry at this range, overlaps the entry lib/a.ex:2-3 at line 6\n\
+             \x20 lib/a.ex:9: past the end of the file, which has 4 lines\n\
+             \n\
+             how to fix them:\n\
+             \x20 excuse explain move not_found\n\
+             \x20 excuse explain move past_end_of_file\n"
+        );
+    }
+
+    #[test]
+    fn refused_with_two_problems_in_json() {
+        let tmp = excused_project();
+        let root = tmp.path("proj");
+        let output = excuse(
+            &root,
+            &["move", "lib/a.ex:2", "lib/a.ex:9", "--format=json"],
+        );
+        assert_eq!(output.code, CANNOT_RUN);
+        assert_eq!(output.stdout, "");
+        assert_eq!(
+            json_line(&output.stderr),
+            json!({"error": {
+                "code": "move_refused",
+                "message": format!(
+                    "cannot move an entry of the excuse file {root}/test-excuses.txt: the request has 2 problems"
+                ),
+                "details": {
+                    "path": format!("{root}/test-excuses.txt"),
+                    "problems": [
+                        {"kind": "not_found", "range": format!("{root}/lib/a.ex:2"),
+                         "path": format!("{root}/lib/a.ex"), "start": 2, "end": 2,
+                         "entries": [{"line": 6, "range": format!("{root}/lib/a.ex:2-3")}]},
+                        {"kind": "past_end_of_file", "range": format!("{root}/lib/a.ex:9"),
+                         "path": format!("{root}/lib/a.ex"), "start": 9, "end": 9,
+                         "file_lines": 4},
+                    ],
+                },
+            }})
+        );
+    }
+
+    #[test]
+    fn refused_because_no_entry_is_at_from_nor_shares_a_line_with_it() {
+        let tmp = excused_project();
+        let output = excuse(&tmp.path("proj"), &["move", "lib/a.ex:4", "lib/a.ex:1"]);
+        assert_eq!(output.code, CANNOT_RUN);
+        assert_eq!(
+            output.stderr,
+            "error: cannot move an entry of the excuse file test-excuses.txt: the request has 1 problem\n\
+             \x20 lib/a.ex:4: no entry at this range\n\
+             \n\
+             how to fix it:\n\
+             \x20 excuse explain move not_found\n"
+        );
+    }
+
+    // The entries at lines 6 to 8 of the excuse file.
+    fn refusing_project() -> TestDir {
+        let tmp = project(&format!(
+            "lib/a.ex:2-3 {A_B} moves\nlib/b.ex:1 {GONE} one\nlib/b.ex:2 {GONE} two\n"
+        ));
+        tmp.file("proj/lib/b.ex", "x\ny\nz\n");
+        tmp.file("proj/lib/blank.ex", "\n");
+        tmp
+    }
+
+    // A request holds at most one kind of problem for each of its two ranges: every kind
+    // takes several requests.
+    const REFUSED: [(&str, &str); 7] = [
+        ("lib/b.ex:1-2", "lib/b.ex:3"),
+        ("lib/a.ex:2-3", "../other.ex:1"),
+        ("lib/a.ex:2-3", "lib:1"),
+        ("lib/a.ex:2-3", "lib/nope.ex:1"),
+        ("lib/a.ex:4", "lib/a.ex:9"),
+        ("lib/a.ex:2-3", "lib/blank.ex:1"),
+        ("lib/a.ex:2-3", "lib/b.ex:1-2"),
+    ];
+
+    #[test]
+    fn a_problem_of_each_kind_in_text() {
+        let expected: [&[&str]; 7] = [
+            &[
+                "lib/b.ex:1-2: no entry at this range, overlaps the entries lib/b.ex:1 at line 7, lib/b.ex:2 at line 8",
+            ],
+            &["../other.ex:1: outside the directory of the excuse file"],
+            &["lib:1: not a file"],
+            &["lib/nope.ex:1: no such file"],
+            &[
+                "lib/a.ex:4: no entry at this range",
+                "lib/a.ex:9: past the end of the file, which has 4 lines",
+            ],
+            &["lib/blank.ex:1: only blank lines"],
+            &[
+                "lib/b.ex:1-2: overlaps the entry lib/b.ex:1 at line 7",
+                "lib/b.ex:1-2: overlaps the entry lib/b.ex:2 at line 8",
+            ],
+        ];
+        let tmp = refusing_project();
+        for ((from, to), expected) in REFUSED.into_iter().zip(expected) {
+            let output = excuse(&tmp.path("proj"), &["move", from, to]);
+            assert_eq!(output.code, CANNOT_RUN, "{from} {to}");
+            let problems: Vec<&str> = output
+                .stderr
+                .lines()
+                .skip(1)
+                .take_while(|line| !line.is_empty())
+                .map(|line| line.strip_prefix("  ").expect("an indented problem"))
+                .collect();
+            assert_eq!(problems, expected, "{from} {to}");
+        }
+    }
+
+    #[test]
+    fn a_problem_of_each_kind_in_json() {
+        let tmp = refusing_project();
+        let root = tmp.path("proj");
+        let a = format!("{root}/lib/a.ex");
+        let b = format!("{root}/lib/b.ex");
+        let other = tmp.path("other.ex");
+        let lib = format!("{root}/lib");
+        let nope = format!("{root}/lib/nope.ex");
+        let blank = format!("{root}/lib/blank.ex");
+        let expected = [
+            json!([{"kind": "not_found", "range": format!("{b}:1-2"), "path": b, "start": 1,
+                    "end": 2, "entries": [{"line": 7, "range": format!("{b}:1")},
+                                          {"line": 8, "range": format!("{b}:2")}]}]),
+            json!([{"kind": "outside_root", "range": format!("{other}:1"), "path": other,
+                    "start": 1, "end": 1}]),
+            json!([{"kind": "not_a_file", "range": format!("{lib}:1"), "path": lib,
+                    "start": 1, "end": 1}]),
+            json!([{"kind": "missing_file", "range": format!("{nope}:1"), "path": nope,
+                    "start": 1, "end": 1}]),
+            json!([{"kind": "not_found", "range": format!("{a}:4"), "path": a, "start": 4,
+                    "end": 4, "entries": []},
+                   {"kind": "past_end_of_file", "range": format!("{a}:9"), "path": a,
+                    "start": 9, "end": 9, "file_lines": 4}]),
+            json!([{"kind": "blank", "range": format!("{blank}:1"), "path": blank,
+                    "start": 1, "end": 1}]),
+            json!([{"kind": "overlap", "range": format!("{b}:1-2"), "path": b, "start": 1,
+                    "end": 2, "other": {"line": 7, "range": format!("{b}:1")}},
+                   {"kind": "overlap", "range": format!("{b}:1-2"), "path": b, "start": 1,
+                    "end": 2, "other": {"line": 8, "range": format!("{b}:2")}}]),
+        ];
+        for ((from, to), expected) in REFUSED.into_iter().zip(expected) {
+            let output = excuse(&root, &["move", from, to, "--format", "json"]);
+            assert_eq!(output.code, CANNOT_RUN, "{from} {to}");
+            assert_eq!(
+                json_line(&output.stderr)["error"]["details"]["problems"],
+                expected,
+                "{from} {to}"
+            );
+        }
+    }
+
+    #[test]
+    fn exfile_option_with_another_excuse_file_in_the_current_directory() {
+        let body = format!("lib/a.ex:1-2 {A_B} root\n");
+        let tmp = project(&body);
+        let custom = tmp.file(
+            "proj/custom.txt",
+            format!("{FRONTMATTER}lib/a.ex:1-2 {A_B} custom\n"),
+        );
+        let output = excuse(
+            &tmp.path("proj"),
+            &["move", "lib/a.ex:1-2", "lib/a.ex:2-3", "-f", "custom.txt"],
+        );
+        assert_eq!(output.code, OK, "{}", output.stderr);
+        assert_eq!(
+            std::fs::read_to_string(custom).expect("reading"),
+            format!("{FRONTMATTER}\nlib/a.ex\n:2-3       {A_B} custom\n")
+        );
+        assert_eq!(excuses(&tmp), format!("{FRONTMATTER}{body}"));
+    }
+
+    #[test]
+    fn a_number_of_ranges_other_than_two_is_an_argument_error() {
+        let tmp = excused_project();
+        for (args, named) in [
+            (&["move"][..], "<FROM>"),
+            (&["move", "lib/a.ex:2-3"][..], "<TO>"),
+            (
+                &["move", "lib/a.ex:2-3", "lib/a.ex:1", "lib/a.ex:4"][..],
+                "'lib/a.ex:4'",
+            ),
+        ] {
+            let output = excuse(&tmp.path("proj"), args);
+            assert_eq!(output.code, CANNOT_RUN, "args {args:?}");
+            assert_eq!(output.stdout, "", "args {args:?}");
+            assert!(
+                output.stderr.contains(named),
+                "args {args:?}: {}",
+                output.stderr
+            );
         }
     }
 }

@@ -1,6 +1,7 @@
 use std::error::Error as _;
 
 use crate::add::{AddProblem, AddProblemKind};
+use crate::check::OtherEntry;
 use crate::check_text::covered_ranges;
 use crate::coverage_report::ReportError;
 use crate::entry_checks::EntryCheckError;
@@ -9,6 +10,7 @@ use crate::excuse_document::DocumentError;
 use crate::excuse_formatter::format_path;
 use crate::excuse_parser::parse_raw_range;
 use crate::explain::{pointers as pointers_block, problem_pointers};
+use crate::move_entry::{FromProblem, MoveProblem};
 use crate::paths::{self, DiscoveryError};
 use crate::rehash::{RehashEntryProblem, RehashProblem};
 use crate::rm::RangeNotFound;
@@ -38,6 +40,12 @@ pub fn render_error(error: &Error, cwd: &str) -> String {
         }
     }
 
+    if let Error::MoveRefused { problems, .. } = error {
+        for problem in problems {
+            text.push_str(&format!("  {}\n", move_problem_text(problem, cwd)));
+        }
+    }
+
     if let Error::ExcuseFileInvalid {
         source: source @ DocumentError::InvalidLines(lines),
         ..
@@ -63,6 +71,9 @@ pub fn render_error(error: &Error, cwd: &str) -> String {
         }
         Error::RehashRefused { problems, .. } => {
             problem_pointers("rehash", problems.iter().map(RehashProblem::kind))
+        }
+        Error::MoveRefused { problems, .. } => {
+            problem_pointers("move", problems.iter().map(MoveProblem::kind))
         }
         _ => vec![error.code().to_string()],
     };
@@ -96,6 +107,7 @@ fn error_path(error: &Error) -> Option<&str> {
         | Error::AddRefused { path, .. }
         | Error::RmRefused { path, .. }
         | Error::RehashRefused { path, .. }
+        | Error::MoveRefused { path, .. }
         | Error::Report(ReportError::NotFound { path })
         | Error::Report(ReportError::Unreadable { path, .. })
         | Error::Report(ReportError::Invalid { path, .. })
@@ -113,6 +125,7 @@ fn error_path(error: &Error) -> Option<&str> {
         | Error::CoverageCommandFailed { .. }
         | Error::HookInputInvalid { .. }
         | Error::GitUnavailable { .. }
+        | Error::GitBaselineUnusable { .. }
         | Error::NotAGitRepository => None,
     }
 }
@@ -125,31 +138,40 @@ fn relative_range(range: &str, cwd: &str) -> String {
 
 fn rm_problem_text(problem: &RangeNotFound, cwd: &str) -> String {
     match problem {
-        RangeNotFound::NotFound { range, .. } => {
-            format!("{}: no entry at this range", relative_range(range, cwd))
+        RangeNotFound::NotFound { range, .. } => no_entry_text(range, &[], cwd),
+        RangeNotFound::Overlap { range, entries, .. } => no_entry_text(range, entries, cwd),
+    }
+}
+
+fn no_entry_text(range: &str, overlapping: &[OtherEntry], cwd: &str) -> String {
+    let mut text = format!("{}: no entry at this range", relative_range(range, cwd));
+    if !overlapping.is_empty() {
+        let noun = if overlapping.len() == 1 {
+            "entry"
+        } else {
+            "entries"
+        };
+        let list: Vec<String> = overlapping
+            .iter()
+            .map(|entry| {
+                format!(
+                    "{} at line {}",
+                    relative_range(&entry.range, cwd),
+                    entry.line
+                )
+            })
+            .collect();
+        text.push_str(&format!(", overlaps the {noun} {}", list.join(", ")));
+    }
+    text
+}
+
+fn move_problem_text(problem: &MoveProblem, cwd: &str) -> String {
+    match problem {
+        MoveProblem::From(FromProblem::NotFound { range, entries, .. }) => {
+            no_entry_text(range, entries, cwd)
         }
-        RangeNotFound::Overlap { range, entries, .. } => {
-            let noun = if entries.len() == 1 {
-                "entry"
-            } else {
-                "entries"
-            };
-            let list: Vec<String> = entries
-                .iter()
-                .map(|entry| {
-                    format!(
-                        "{} at line {}",
-                        relative_range(&entry.range, cwd),
-                        entry.line
-                    )
-                })
-                .collect();
-            format!(
-                "{}: no entry at this range, overlaps the {noun} {}",
-                relative_range(range, cwd),
-                list.join(", ")
-            )
-        }
+        MoveProblem::To(problem) => problem_text(problem, cwd),
     }
 }
 

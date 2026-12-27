@@ -226,11 +226,11 @@ fn parse_arguments(options: &AddOptions) -> Result<(Vec<Requested>, String), Err
     Ok((requested, options.reason.clone()))
 }
 
-fn is_readable_candidate(root: &str, path: &str) -> bool {
+pub(crate) fn is_readable_candidate(root: &str, path: &str) -> bool {
     paths::is_inside(root, path) && !path.ends_with('/')
 }
 
-fn make_problem(range: &Requested, kind: AddProblemKind) -> AddProblem {
+pub(crate) fn make_problem(range: &Requested, kind: AddProblemKind) -> AddProblem {
     AddProblem {
         range: format_path(&range.resolved, (range.start, range.end)),
         path: range.resolved.clone(),
@@ -240,7 +240,7 @@ fn make_problem(range: &Requested, kind: AddProblemKind) -> AddProblem {
     }
 }
 
-fn own_problem(
+pub(crate) fn own_problem(
     root: &str,
     range: &Requested,
     source: Option<&Source>,

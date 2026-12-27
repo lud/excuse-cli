@@ -1,0 +1,1 @@
+No entry of the excuse file has the first range: `excuse move` moves entries at exactly their range. The entries sharing lines with it, if any, are listed with the problem. Give the range of the entry to move as written in the excuse file or shown by `excuse show`.
